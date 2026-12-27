@@ -868,24 +868,27 @@ impl Main {
 
     /// Look for the next misspelled word from `page` on, a page at a time.
     fn spell_from(&mut self, page: usize, cx: &mut Context<Self>) {
-        if !crate::spell::ready() {
-            return self.say("This computer has no spelling checker AxPDF can use", true, cx);
-        }
         let post = self.post.clone();
         let Some(t) = self.tab() else { return };
         if page >= t.layout.pages() {
             self.spell_known.clear();
             return self.say("No more spelling mistakes were found", false, cx);
         }
-        let (id, manual) = (t.id, t.content.manual.get(&page).cloned().unwrap_or_default());
+        let (id, manual, known) = (t.id, t.content.manual.get(&page).cloned().unwrap_or_default(), self.spell_known.clone());
         t.handle.send(move |s| {
             let parts = crate::app::guarded(|| s.parts(page, &manual)).unwrap_or_default();
-            let _ = post.try_send(Box::new(move |m, w, cx| if m.tab().is_some_and(|t| t.id == id) && m.dialog.is_none() { m.spell_page(page, parts, w, cx) }));
+            crate::spell::aside(move || {
+                let ready = crate::spell::ready();
+                let found = parts.text.into_iter().filter(|t| ready && t.fixed.is_none()).find_map(|t| crate::spell::first(&t.text, &known).map(|m| (t, m)));
+                let _ = post.try_send(Box::new(move |m, w, cx| {
+                    if !ready { return m.say("This computer has no spelling checker AxPDF can use", true, cx) }
+                    if m.tab().is_some_and(|t| t.id == id) && m.dialog.is_none() { m.spell_page(page, found, w, cx) }
+                }));
+            });
         });
     }
-    fn spell_page(&mut self, page: usize, parts: Parts, window: &mut Window, cx: &mut Context<Self>) {
-        for t in parts.text.into_iter().filter(|t| t.fixed.is_none()) {
-            let Some(miss) = crate::spell::check(&t.text).into_iter().find(|m| !self.spell_known.contains(&t.text[m.range.clone()])) else { continue };
+    fn spell_page(&mut self, page: usize, found: Option<(TextPart, crate::spell::Miss)>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((t, miss)) = found {
             let word = t.text[miss.range.clone()].to_string();
             let around = {
                 let from = t.text[..miss.range.start].char_indices().rev().nth(30).map_or(0, |c| c.0);

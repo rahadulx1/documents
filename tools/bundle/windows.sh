@@ -6,9 +6,9 @@
 #
 #   tools/bundle/windows.sh [--target <triple>] [--no-build]
 #
-# Writes <target-dir>/installers/axpdf-<version>-windows-<arch>-setup.exe and
-# prints its path last; <arch> is x86_64, or aarch64 with --target
-# aarch64-pc-windows-msvc. Runs in Git Bash and needs Inno Setup 6: ISCC on
+# Writes <target-dir>/installers/axpdf-<version>-windows-<arch>-setup.exe, and
+# the same files as a .zip, and prints the installer's path last; <arch> is
+# x86_64, or aarch64 with --target aarch64-pc-windows-msvc. Runs in Git Bash and needs Inno Setup 6: ISCC on
 # PATH, in its default install directories, or named by AXPDF_ISCC
 # (`winget install JRSoftware.InnoSetup` or `choco install innosetup`).
 # The installer is unsigned until a code signing certificate exists.
@@ -91,4 +91,11 @@ MSYS2_ARG_CONV_EXCL='*' "$iscc" -Q \
     "-DOutputDir=$(cygpath -w "$dist")" \
     "-DArch=$arch" \
     "$(cygpath -w "$root/tools/bundle/axpdf.iss")"
-echo "$dist/axpdf-$version-windows-$arch-setup.exe"
+# The same files to unpack and start, for computers where nothing may be installed.
+name="axpdf-$version-windows-$arch"
+rm -rf "${dist:?}/$name" "$dist/$name.zip"
+mkdir "$dist/$name"
+cp "$release/axpdf.exe" NOTICE LICENSE-APACHE LICENSE-MIT "$dist/$name/"
+powershell.exe -NoProfile -Command "Compress-Archive -Path '$(cygpath -w "$dist/$name")' -DestinationPath '$(cygpath -w "$dist/$name.zip")'"
+rm -rf "${dist:?}/$name"
+echo "$dist/$name-setup.exe"

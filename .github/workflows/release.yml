@@ -95,6 +95,7 @@ jobs:
           name: windows
           path: |
             target/installers/axpdf-*-setup.exe
+            target/installers/axpdf-*.zip
           if-no-files-found: error
 
   publish:

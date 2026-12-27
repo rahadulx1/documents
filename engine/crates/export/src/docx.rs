@@ -570,7 +570,9 @@ fn furniture(doc: &Document, flow: &Flow, width: f32) -> ([Option<String>; 2], [
         let mut k = 0;
         while k < items.len() {
             let f = items[k].0;
-            let row: Vec<&(Rect, String)> = items[k..].iter().take_while(|(r, _)| r.y1.min(f.y1) - r.y0.max(f.y0) > 0.5 * r.height().min(f.height())).collect();
+            // AxPDF: the first is always in its own row, also when it has no height, or an endless one:
+            // none in it, this never came to an end.
+            let row: Vec<&(Rect, String)> = items[k..].iter().enumerate().take_while(|(i, (r, _))| *i == 0 || r.y1.min(f.y1) - r.y0.max(f.y0) > 0.5 * r.height().min(f.height())).map(|(_, r)| r).collect();
             k += row.len();
             let slot = |r: &Rect| if r.center().x < 0.4 * page_w { 0 } else if r.center().x > 0.6 * page_w { 2 } else { 1 };
             if let [(r, runs)] = row[..] {

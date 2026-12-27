@@ -22,7 +22,11 @@ mod pen;
 use pen::OutlinePath;
 use rustc_hash::FxHashMap;
 use skrifa::raw::tables::cmap::{CmapIterLimits, CmapSubtable as RawCmapSubtable, PlatformId};
-use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
+use skrifa::raw::tables::gsub::{
+    AlternateSubst, LigatureSubst, MultipleSubst, ReverseChainSingleSubst, SingleSubst,
+    SubstitutionSubtables,
+};
+use skrifa::raw::tables::layout::{ChainedSequenceContext, CoverageTable, SequenceContext};
 
 #[derive(Clone)]
 pub(crate) struct FontProgram(Arc<Inner>);
@@ -349,6 +353,8 @@ impl FontProgram {
         let scaler = cache.get_or_insert_with(self.content_hash(), ppem, || {
             // Like FreeType's light hinting, TrueType outlines use the auto-hinter.
             let options = match self.font().outline_glyphs().source() {
+                // AxPDF: which goes through every substitution the font names, for each style.
+                Some(OutlineSource::Glyf) if !substitutions_are_few(self.font()) => return None,
                 Some(OutlineSource::Glyf) => HintOptions::auto(),
                 _ => HintOptions::interpreter(),
             };
@@ -377,6 +383,11 @@ impl FontProgram {
         }
 
         path.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_few_substitutions(&self) -> bool {
+        substitutions_are_few(self.font())
     }
 
     fn font(&self) -> &Font {
@@ -450,6 +461,106 @@ impl CmapSubtable<'_> {
             .charmap()
             .map_code(self.encoding, code)
             .map(GlyphId::from_skrifa)
+    }
+}
+
+/// AxPDF: whether the font's GSUB can be gone through in good time. The counts of a damaged font can
+/// name billions of entries, all over the same few bytes, and drawing one letter then never ended.
+fn substitutions_are_few(font: &Font) -> bool {
+    let Some(lookups) = font.tables().gsub().ok().and_then(|gsub| gsub.lookup_list().ok()) else {
+        return true;
+    };
+    let mut left = 1_000_000_usize;
+    let mut take = |n: usize| {
+        left = left.saturating_sub(n + 1);
+        left > 0
+    };
+    // Whether every entry of a list fits, and what is in it.
+    macro_rules! each {
+        ($list:expr, |$x:ident| $fits:expr) => {
+            $list.iter().all(|x| {
+                take(0)
+                    && match x {
+                        Ok($x) => $fits,
+                        Err(_) => true,
+                    }
+            })
+        };
+    }
+    macro_rules! rules {
+        ($sets:expr, $rules:ident) => {
+            $sets.iter().all(|set| {
+                take(0)
+                    && match set {
+                        Some(Ok(set)) => {
+                            each!(set.$rules(), |rule| take(rule.seq_lookup_records().len()))
+                        }
+                        _ => true,
+                    }
+            })
+        };
+    }
+    each!(lookups.lookups(), |lookup| {
+        // Formats for fonts of more than 65535 glyphs aren't met in documents.
+        match lookup.subtables().unwrap_or(SubstitutionSubtables::EmptyExtension) {
+            SubstitutionSubtables::Single(all) => each!(all, |t| match t {
+                SingleSubst::Format1(t) => t.coverage().map_or(true, |c| take(covered(&c))),
+                SingleSubst::Format2(t) => take(t.substitute_glyph_ids().len()),
+                _ => false,
+            }),
+            SubstitutionSubtables::Multiple(all) => each!(all, |t| match t {
+                MultipleSubst::Format1(t) =>
+                    each!(t.sequences(), |s| take(s.substitute_glyph_ids().len())),
+                _ => false,
+            }),
+            SubstitutionSubtables::Alternate(all) => each!(all, |t| match t {
+                AlternateSubst::Format1(t) =>
+                    each!(t.alternate_sets(), |s| take(s.alternate_glyph_ids().len())),
+                _ => false,
+            }),
+            SubstitutionSubtables::Ligature(all) => each!(all, |t| match t {
+                LigatureSubst::Format1(t) =>
+                    each!(t.ligature_sets(), |s| take(s.ligatures().len())),
+                _ => false,
+            }),
+            SubstitutionSubtables::Contextual(all) => each!(all, |t| match t {
+                SequenceContext::Format1(t) => rules!(t.seq_rule_sets(), seq_rules),
+                SequenceContext::Format2(t) => rules!(t.class_seq_rule_sets(), class_seq_rules),
+                SequenceContext::Format3(t) => take(t.seq_lookup_records().len()),
+                _ => false,
+            }),
+            SubstitutionSubtables::ChainContextual(all) => each!(all, |t| match t {
+                ChainedSequenceContext::Format1(t) =>
+                    rules!(t.chained_seq_rule_sets(), chained_seq_rules),
+                ChainedSequenceContext::Format2(t) =>
+                    rules!(t.chained_class_seq_rule_sets(), chained_class_seq_rules),
+                ChainedSequenceContext::Format3(t) => take(t.seq_lookup_records().len()),
+                _ => false,
+            }),
+            SubstitutionSubtables::Reverse(all) => {
+                each!(all, |t| match t {
+                    ReverseChainSingleSubst::Format1(t) => take(t.substitute_glyph_ids().len()),
+                    _ => false,
+                })
+            }
+            SubstitutionSubtables::EmptyExtension => true,
+        }
+    })
+}
+
+/// How many glyphs a coverage table names.
+fn covered(table: &CoverageTable<'_>) -> usize {
+    match table {
+        CoverageTable::Format1(t) => t.glyph_array().len(),
+        CoverageTable::Format2(t) => t
+            .range_records()
+            .iter()
+            .map(|r| {
+                let (a, b) = (r.start_glyph_id().to_u16(), r.end_glyph_id().to_u16());
+                usize::from(b.saturating_sub(a)) + 1
+            })
+            .sum(),
+        _ => usize::MAX - 1,
     }
 }
 

@@ -221,7 +221,7 @@ impl Main {
         let Some(s) = &t.snap else { return };
         t.gathering = true;
         let (id, revision, doc, n) = (t.id, s.revision, s.doc.clone(), t.layout.pages());
-        let read = cx.background_executor().spawn(async move { lines((0..n).map(|p| (p, doc.annots(p))).filter(|a| !a.1.is_empty()).collect(), by, show) });
+        let read = crate::task::aside(cx.background_executor(), async move { lines((0..n).map(|p| (p, doc.annots(p))).filter(|a| !a.1.is_empty()).collect(), by, show) });
         cx.spawn(async move |this, cx| {
             let list = std::sync::Arc::new(read.await);
             let _ = this.update(cx, |m, cx| {
@@ -362,13 +362,7 @@ impl Main {
     /// Mark the text selected with the marking tool in use.
     pub fn use_on_selection(&mut self, cx: &mut Context<Self>) {
         if self.tool == Tool::Redact {
-            let Some((sel, doc)) = self.tab_mut().and_then(|t| t.sel.take()).filter(|s| !s.is_empty()).zip(self.doc().cloned()) else { return };
-            let (a, b) = sel.range();
-            for page in a.page..=b.page {
-                let Ok(text) = doc.text_page(page) else { continue };
-                let Some(range) = sel.page_range(page, text.chars.len()) else { continue };
-                self.mark_redaction(page, text.range_rects(range).iter().map(|r| [r.x0, r.y0, r.x1, r.y1].map(f64::from)).collect(), cx);
-            }
+            self.mark_selection(cx);
             return;
         }
         let make = match self.tool {

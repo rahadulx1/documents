@@ -193,3 +193,9 @@ mod tests {
         }
     }
 }
+
+/// Every button there is, for the tests.
+#[cfg(test)]
+pub fn buttons() -> impl Iterator<Item = (&'static str, &'static str, Cmd)> {
+    TABS.iter().flat_map(|t| t.1.iter().flat_map(move |g| g.1.iter().map(move |i| (t.0, i.0, i.2))))
+}

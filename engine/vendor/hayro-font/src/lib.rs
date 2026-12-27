@@ -1181,6 +1181,33 @@ mod cid_tests {
     /// A substitute TrueType font of four glyphs: ー (U+30FC) a bar across, 〜 (U+301C) a bar
     /// across too, and a bar down that its GSUB `vert` feature puts in place of 〜's.
     fn substitute() -> Vec<u8> {
+        // One feature, `vert`, of one lookup: a single substitution (format 2), glyph 2 by 3.
+        let mut gsub = Vec::new();
+        fields(&mut gsub, &[1, 0, 10, 12, 26, 0, 1], &[2; 7]);
+        gsub.extend_from_slice(b"vert");
+        fields(&mut gsub, &[8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 2, 8, 1, 3, 1, 1, 2], &[2; 17]);
+        substitute_with(gsub)
+    }
+
+    /// AxPDF: 30000 sets of ligatures that are all the same one, of 30000 that are too: 900
+    /// million to go through, for each style there is.
+    #[test]
+    fn a_damaged_gsub_isnt_gone_through() {
+        let mut gsub = Vec::new();
+        fields(&mut gsub, &[1, 0, 10, 12, 26, 0, 1], &[2; 7]);
+        gsub.extend_from_slice(b"liga");
+        fields(&mut gsub, &[8, 0, 1, 0, 1, 4, 4, 0, 1, 8, 1, 0, 30000], &[2; 13]);
+        gsub.extend([60006_u16.to_be_bytes(); 30000].concat());
+        gsub.extend(30000_u16.to_be_bytes());
+        gsub.extend([2_u16.to_be_bytes(); 30000].concat());
+        let few = |font| {
+            crate::program::FontProgram::new(Arc::new(font), 0).unwrap().has_few_substitutions()
+        };
+        assert!(few(substitute()));
+        assert!(!few(substitute_with(gsub)));
+    }
+
+    fn substitute_with(gsub: Vec<u8>) -> Vec<u8> {
         let bar = |x0: i32, y0: i32, x1: i32, y1: i32| {
             let mut g = Vec::new();
             fields(&mut g, &[1, x0, y0, x1, y1, 3, 0], &[2; 7]);
@@ -1219,11 +1246,6 @@ mod cid_tests {
         fields(&mut cmap, &[0, 1, 3, 10, 12, 12, 0, 40, 0, 2], &[2, 2, 2, 2, 4, 2, 2, 4, 4, 4]);
         fields(&mut cmap, &[0x301C, 0x301C, 2, 0x30FC, 0x30FC, 1], &[4; 6]);
         tables.push((b"cmap", cmap));
-        // One feature, `vert`, of one lookup: a single substitution (format 2), glyph 2 by 3.
-        let mut gsub = Vec::new();
-        fields(&mut gsub, &[1, 0, 10, 12, 26, 0, 1], &[2; 7]);
-        gsub.extend_from_slice(b"vert");
-        fields(&mut gsub, &[8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 2, 8, 1, 3, 1, 1, 2], &[2; 17]);
         tables.push((b"GSUB", gsub));
         tables.sort_by_key(|t| *t.0);
         let mut out = Vec::new();

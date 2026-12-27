@@ -129,9 +129,29 @@ pub struct Main {
     pub _subs: Vec<Subscription>,
 }
 
+/// Where a window opens: in the middle of what the taskbar or menu bar leaves of the screen, all of
+/// it to be seen, its frame and title included.
+fn opening(free: Bounds<Pixels>) -> Bounds<Pixels> {
+    let room = size(free.size.width - px(16.), free.size.height - px(48.));
+    let size = size(px(1280.), px(840.)).min(&room);
+    Bounds::new(point(free.center().x - size.width / 2., free.center().y - size.height / 2. + px(12.)), size)
+}
+
+#[cfg(test)]
+#[core::prelude::v1::test]
+fn a_window_opens_inside_a_small_screen() {
+    let free = Bounds::new(point(px(0.), px(0.)), size(px(1024.), px(720.)));
+    let b = opening(free);
+    assert_eq!(b.size, size(px(1008.), px(672.)));
+    assert!(b.top() >= px(32.) && b.bottom() <= free.bottom() && b.left() >= px(0.));
+    let large = Bounds::new(point(px(1920.), px(0.)), size(px(1920.), px(1040.)));
+    assert_eq!(opening(large).size, size(px(1280.), px(840.)));
+    assert_eq!(opening(large).center().x, large.center().x);
+}
+
 /// `first`: the window a run starts with, which offers what a crash left.
 pub fn open_window(cx: &mut App, files: Vec<PathBuf>, first: bool) -> Task<Result<WindowHandle<Main>>> {
-    let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
+    let bounds = cx.primary_display().map_or_else(|| Bounds::centered(None, size(px(1280.), px(840.)), cx), |d| opening(d.visible_bounds()));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
@@ -301,7 +321,7 @@ impl Main {
     }
 
     fn read_outline(&mut self, id: u64, doc: Document, cx: &mut Context<Self>) {
-        let read = cx.background_executor().spawn(async move { { let look = doc.engine_pdf().map(Inspector::from_engine); (doc.outline(), look.as_ref().map(|i| i.attachments()).unwrap_or_default(), look.is_some_and(|i| i.signed())) } });
+        let read = crate::task::aside(cx.background_executor(), async move { { let look = doc.engine_pdf().map(Inspector::from_engine); (doc.outline(), look.as_ref().map(|i| i.attachments()).unwrap_or_default(), look.is_some_and(|i| i.signed())) } });
         cx.spawn(async move |this, cx| {
             let (o, files, signed) = read.await;
             let o = Arc::new(o);
@@ -334,7 +354,7 @@ impl Main {
                 continue;
             }
             let doc = doc.clone();
-            let read = cx.background_executor().spawn(async move {
+            let read = crate::task::aside(cx.background_executor(), async move {
                 let text = doc.text_page(page).unwrap_or_else(|_| Arc::new(TextPage::empty(page, doc.page_size(page).unwrap_or(Size::new(0.0, 0.0)))));
                 Arc::new(Facts { text, links: doc.links(page), annots: doc.annots(page), fields: doc.form_fields(page) > 0 })
             });

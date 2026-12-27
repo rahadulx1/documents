@@ -194,6 +194,19 @@ fn two_versions_are_compared() {
     assert!(q[1] > 480.0 && q[3] < 520.0, "{q:?}");
 }
 
+/// Found by `hostile.rs`: a line set at a place without an end was a running head without a height.
+#[test]
+fn text_set_nowhere_is_exported() {
+    let text = "BT /F1 12 Tf 99999999999999999999 TL 50 750 Td (before) Tj (nowhere) ' (after) ' ET";
+    let file = format!("%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [3 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n4 0 obj\n<< /Length {} >>\nstream\n{text}\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\ntrailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n", text.len());
+    let dir = tempfile::tempdir().unwrap();
+    let s = Session::from_bytes(file.into_bytes()).unwrap();
+    let doc = s.document().clone();
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = done.send(convert::export(&doc, &[0], FileKind::Word, &dir.path().join("a.docx"), &CancelToken::new()).is_ok()); });
+    assert!(is_done.recv_timeout(std::time::Duration::from_secs(60)).expect("it comes to an end"));
+}
+
 /// Not a test of its own: writes `AXPDF_FILE` for Word and Excel into `AXPDF_EXPORTS`, to be
 /// opened in Office by hand.
 #[test]

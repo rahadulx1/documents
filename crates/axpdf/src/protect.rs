@@ -129,6 +129,36 @@ impl Main {
             cx.notify();
         }
     }
+    /// Mark the words selected. They can lie on thousands of pages, so they are read in the
+    /// background.
+    pub fn mark_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(t) = self.tab_mut() else { return };
+        let Some((sel, snap)) = t.sel.take().filter(|s| !s.is_empty()).zip(t.snap.as_ref()) else { return };
+        let (id, revision, doc) = (t.id, snap.revision, snap.doc.clone());
+        let had: std::collections::HashSet<_> = t.marks.iter().map(|(p, r)| (*p, r.map(f64::to_bits))).collect();
+        let read = crate::task::aside(cx.background_executor(), async move {
+            let (a, b) = sel.range();
+            let mut new = vec![];
+            for page in a.page..=b.page {
+                let Ok(text) = doc.text_page(page) else { continue };
+                let Some(range) = sel.page_range(page, text.chars.len()) else { continue };
+                let rects = text.range_rects(range).into_iter().map(|r| [r.x0, r.y0, r.x1, r.y1].map(f64::from));
+                new.extend(rects.filter(|r| !had.contains(&(page, r.map(f64::to_bits)))).map(|r| (page, r)));
+            }
+            new
+        });
+        cx.spawn(async move |this, cx| {
+            let new = read.await;
+            let _ = this.update(cx, |m, cx| {
+                // A document changed meanwhile may have its words elsewhere.
+                if let Some(t) = m.by_id(id).filter(|t| t.snap.as_ref().is_some_and(|s| s.revision == revision)) {
+                    t.marks.extend(new);
+                    cx.notify();
+                }
+            });
+        }).detach();
+        cx.notify();
+    }
     /// Take away the mark under a point. False when there is none.
     pub fn unmark(&mut self, page: usize, p: [f64; 2]) -> bool {
         let Some(t) = self.tab_mut() else { return false };
@@ -460,7 +490,7 @@ impl Main {
     fn read_identities(&mut self, from: Source, password: String, field: Option<String>, cx: &mut Context<Self>) {
         let post = self.post.clone();
         // The system may ask the person something first.
-        cx.background_executor().spawn(async move {
+        crate::task::aside(cx.background_executor(), async move {
             let got = from.identities(&password).map_err(|e| e.to_string());
             let _ = post.try_send(Box::new(move |m, w, cx| match got {
                 Ok(ids) => m.ask_signing(ids, field, w, cx),

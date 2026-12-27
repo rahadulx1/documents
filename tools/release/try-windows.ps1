@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
 # Settings of its own, dark, so nobody's are read or changed.
-$config = Join-Path ([IO.Path]::GetTempPath()) "axcel-try-$PID"
+$config = Join-Path ([IO.Path]::GetTempPath()) "axpdf-try-$PID"
 New-Item -ItemType Directory -Force $config | Out-Null
 $env:AXPDF_SETTINGS = Join-Path $config 'settings.json'
 '{"mode":"Dark"}' | Set-Content -Encoding ascii $env:AXPDF_SETTINGS

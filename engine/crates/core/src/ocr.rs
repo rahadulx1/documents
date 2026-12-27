@@ -398,8 +398,7 @@ mod engine {
     use crate::geom::{Point, Quad};
     use crate::render::{Bitmap, CancelToken};
     use std::path::Path;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::RecvTimeoutError;
 
     /// The `reader-ocr` crate as a [`Recognizer`]: Apple Vision on macOS and iOS, PP-OCR
     /// elsewhere (and as Apple's fallback when its models are installed).
@@ -437,31 +436,47 @@ mod engine {
 
     }
 
+    /// What `f` comes to, or `cancelled` as soon as `cancel` is, whether or not `f` has ended.
+    fn or_cancelled<T: Send + 'static>(cancel: &CancelToken, f: impl FnOnce(&reader_ocr::CancelToken) -> T + Send + 'static) -> Result<T> {
+        let token = reader_ocr::CancelToken::new();
+        let (send, done) = std::sync::mpsc::channel();
+        let theirs = token.clone();
+        let run = move || drop(send.send(f(&theirs)));
+        std::thread::Builder::new().name("recognise".into()).stack_size(16 << 20).spawn(run).map_err(|e| Error::new(ErrorKind::Unsupported, e.to_string()))?;
+        loop {
+            match done.recv_timeout(std::time::Duration::from_millis(15)) {
+                Ok(out) => return Ok(out),
+                Err(RecvTimeoutError::Disconnected) => return Err(Error::new(ErrorKind::Unsupported, "OCR stopped unexpectedly")),
+                Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => {
+                    token.cancel();
+                    return Err(Error::cancelled());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_doesnt_wait_for_the_recogniser() {
+        let cancel = CancelToken::new();
+        assert_eq!(or_cancelled(&cancel, |_| 7).unwrap(), 7);
+        cancel.cancel();
+        let t0 = std::time::Instant::now();
+        assert!(or_cancelled(&cancel, |_| std::thread::sleep(std::time::Duration::from_secs(20))).is_err());
+        assert!(t0.elapsed().as_secs() < 5);
+    }
+
     impl Recognizer for OcrEngine {
         fn recognize(&self, image: &Bitmap, cancel: &CancelToken) -> Result<OcrPage> {
-            let img = reader_ocr::ImageRef::new(&image.data, image.width, image.height, image.width as usize * 4)
-                .map_err(|e| Error::new(ErrorKind::InvalidArgument, e.to_string()))?;
             let inv = image.page_to_pixel.invert().ok_or_else(|| Error::new(ErrorKind::InvalidArgument, "singular page transform"))?;
             let t = reader_ocr::Affine { a: inv.a, b: inv.b, c: inv.c, d: inv.d, e: inv.e, f: inv.f };
-            let req = reader_ocr::OcrRequest::new(img).with_transform(t).with_options(self.options.clone());
-            // Bridge our cancel flag to the OCR crate's token.
-            let token = reader_ocr::CancelToken::new();
-            let done = Arc::new(AtomicBool::new(false));
-            let watcher = {
-                let (token, done, cancel) = (token.clone(), done.clone(), cancel.clone());
-                std::thread::spawn(move || {
-                    while !done.load(Ordering::Acquire) {
-                        if cancel.is_cancelled() {
-                            token.cancel();
-                            return;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(15));
-                    }
-                })
-            };
-            let layer = self.ocr.recognize_cancellable(&req, &token);
-            done.store(true, Ordering::Release);
-            let _ = watcher.join();
+            // AxPDF: on a thread of its own, left behind when cancelled: the first time a program
+            // recognises text macOS prepares its models, up to half a minute that can't be stopped.
+            let (ocr, options, data, w, h) = (self.ocr.clone(), self.options.clone(), image.data.clone(), image.width, image.height);
+            let layer = or_cancelled(cancel, move |token| {
+                let img = reader_ocr::ImageRef::new(&data, w, h, w as usize * 4)?;
+                ocr.recognize_cancellable(&reader_ocr::OcrRequest::new(img).with_transform(t).with_options(options), token)
+            })?;
             let layer = layer.map_err(|e| match e {
                 reader_ocr::OcrError::Cancelled => Error::cancelled(),
                 e => Error::new(ErrorKind::Unsupported, format!("OCR failed: {e}")),

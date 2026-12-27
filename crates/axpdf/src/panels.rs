@@ -240,7 +240,7 @@ impl Main {
                     // Only its last part: a name in a document must not choose the folder.
                     let safe = name.rsplit(['/', '\\']).next().filter(|n| !n.is_empty() && *n != "." && *n != "..").unwrap_or("attachment").to_string();
                     m.ask_where(safe, w, cx, move |_, path, _, cx| {
-                        let work = cx.background_executor().spawn(async move { Inspector::from_engine(pdf).attachment_bytes(index).map_err(|e| e.message).and_then(|b: Vec<u8>| axpdf_document::ops::pdf::durable::write(&path, &b).map_err(|e| e.to_string())) });
+                        let work = crate::task::aside(cx.background_executor(), async move { Inspector::from_engine(pdf).attachment_bytes(index).map_err(|e| e.message).and_then(|b: Vec<u8>| axpdf_document::ops::pdf::durable::write(&path, &b).map_err(|e| e.to_string())) });
                         cx.spawn(async move |this, cx| {
                             let r = work.await;
                             let _ = this.update(cx, |m, cx| match r { Ok(()) => m.say("Attachment saved", false, cx), Err(e) => m.say(format!("Not saved: {e}"), true, cx) });

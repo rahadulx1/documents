@@ -376,7 +376,7 @@ impl Main {
         if sel.is_empty() {
             return;
         }
-        let read = cx.background_executor().spawn(async move { doc.selection_text(&sel) });
+        let read = crate::task::aside(cx.background_executor(), async move { doc.selection_text(&sel) });
         cx.spawn(async move |this, cx| {
             let text = read.await;
             let _ = this.update(cx, |m, cx| match text {
@@ -393,7 +393,7 @@ impl Main {
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         let Some((n, doc)) = self.tab().map(|t| t.layout.pages()).zip(self.doc().cloned()) else { return };
         let id = self.tab().map_or(0, |t| t.id);
-        let read = cx.background_executor().spawn(async move { Some((doc.text_page(0).ok()?, doc.text_page(n.checked_sub(1)?).ok()?)) });
+        let read = crate::task::aside(cx.background_executor(), async move { Some((doc.text_page(0).ok()?, doc.text_page(n.checked_sub(1)?).ok()?)) });
         cx.spawn(async move |this, cx| {
             let Some((a, b)) = read.await else { return };
             let _ = this.update(cx, |m, cx| {

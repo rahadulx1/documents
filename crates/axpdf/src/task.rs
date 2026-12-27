@@ -120,3 +120,22 @@ impl Main {
         )
     }
 }
+
+/// Do `work` off the window's thread. Every short piece of background work goes through here.
+pub fn aside<T: Send + 'static>(on: &gpui::BackgroundExecutor, work: impl Future<Output = T> + Send + 'static) -> gpui::Task<T> {
+    #[cfg(test)]
+    let work = {
+        // A test's window has one thread for all: what is done here isn't held against it.
+        let mut work = Box::pin(work);
+        std::future::poll_fn(move |cx| {
+            let t = std::time::Instant::now();
+            let r = work.as_mut().poll(cx);
+            ASIDE.set(ASIDE.get() + t.elapsed());
+            r
+        })
+    };
+    on.spawn(work)
+}
+
+#[cfg(test)]
+thread_local!(pub static ASIDE: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) });

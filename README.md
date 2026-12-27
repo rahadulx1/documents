@@ -11,7 +11,8 @@ is still to come, [limitations](docs/limitations.md) for what it can't do, and
 
 Take the file for your system from the Releases page.
 
-- **Windows:** run `axpdf-…-setup.exe`. Windows may say it protected your PC,
+- **Windows:** run `axpdf-…-setup.exe`, or unpack `axpdf-…-windows-x86_64.zip` and start
+  `axpdf.exe` without installing. Windows may say it protected your PC,
   because the installer isn't signed: choose *More info*, then *Run anyway*.
 - **Mac:** open the `.dmg` and drag AxPDF to Applications. The first time, macOS
   refuses to open it: go to *System Settings → Privacy & Security* and choose

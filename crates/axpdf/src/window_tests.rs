@@ -752,3 +752,84 @@ fn new_documents_are_made(cx: &mut TestAppContext) {
     w.idle();
     assert!(w.main.read_with(w.cx, |m, _| m.dialog.is_some() || m.toast.is_some()));
 }
+
+// ---- How long the window is held ----
+
+/// The longest single thing done on the window's thread, and what it was.
+struct Held(std::time::Duration, &'static str);
+
+impl Win<'_> {
+    fn timed(&mut self, worst: &mut Held, what: &'static str, f: impl FnOnce(&mut Self)) {
+        crate::task::ASIDE.take();
+        let t = std::time::Instant::now();
+        f(self);
+        let held = t.elapsed().saturating_sub(crate::task::ASIDE.take());
+        if held > worst.0 { *worst = Held(held, what) }
+    }
+    /// Until nothing is going on: each task by itself, and each drawing of the window.
+    fn settle(&mut self, worst: &mut Held, most: std::time::Duration) {
+        let began = std::time::Instant::now();
+        let mut still = 0;
+        while still < 8 && began.elapsed() < most {
+            loop {
+                let mut more = false;
+                self.timed(worst, "a job", |w| more = w.cx.executor().tick());
+                if !more { break }
+            }
+            self.timed(worst, "drawing", |w| w.cx.refresh().unwrap());
+            let quiet = self.main.read_with(self.cx, |m, _| m.task.is_none() && m.tabs.iter().all(|t| t.busy.is_none() && !matches!(t.state, State::Opening)));
+            still = if quiet { still + 1 } else { 0 };
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+}
+
+/// Every key and every button of the ribbon, on a large file: nothing may hold the window for
+/// longer than 50 ms. Slow, so only when asked, and only worth anything with --release:
+///
+///   AXPDF_HOLD=<file> cargo test --release -p axpdf nothing_holds_the_window -- --nocapture
+///
+/// `AXPDF_ONLY=<name>` tries that one command thirty times, to look at with a profiler.
+#[gpui::test]
+fn nothing_holds_the_window(cx: &mut TestAppContext) {
+    let Some(file) = std::env::var_os("AXPDF_HOLD").map(PathBuf::from) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.pdf");
+    std::fs::copy(&file, &path).unwrap();
+    let mut w = open(cx, dir.path(), vec![path]);
+    let second = std::time::Duration::from_secs(1);
+    let (mut slow, mut n) = (vec![], 0);
+    let all = KEYS.iter().map(|(k, c)| ("key", *k, *c)).chain(crate::ribbon::buttons());
+    let only = std::env::var("AXPDF_ONLY").ok();
+    let all: Vec<_> = match &only {
+        Some(o) => std::iter::repeat_n(all.filter(|a| a.1 == o).collect::<Vec<_>>(), 30).flatten().collect(),
+        None => all.collect(),
+    };
+    for (tab, name, c) in all {
+        // What needs a person, a printer, a scanner, or ends the program.
+        if matches!(c, Cmd::Open | Cmd::Close | Cmd::Quit | Cmd::Print | Cmd::NewWindow | Cmd::Scan | Cmd::Updates | Cmd::NewBlank) { continue }
+        n += 1;
+        let mut worst = Held(std::time::Duration::ZERO, "");
+        w.timed(&mut worst, "the command", |w| w.cx.dispatch_action(Run(c)));
+        w.settle(&mut worst, second * 4);
+        // A dialog is answered as it stands.
+        if w.main.read_with(w.cx, |m, _| m.dialog.is_some()) {
+            w.timed(&mut worst, "its dialog", |w| w.main.update_in(w.cx, |m, w, cx| m.press(0, w, cx)));
+            w.settle(&mut worst, second * 4);
+        }
+        w.main.update(w.cx, |m, _| if let Some(t) = &m.task { t.cancel.cancel() });
+        w.settle(&mut worst, second * 20);
+        if w.main.read_with(w.cx, |m, _| m.task.is_some() || m.tabs.iter().any(|t| t.busy.is_some())) { println!("{tab}, {name}: still going on after 20 s") }
+        for _ in 0..2 { w.timed(&mut worst, "Esc", |w| w.cx.dispatch_action(Run(Cmd::Escape))) }
+        while w.main.read_with(w.cx, |m, _| m.dialog.is_some()) { w.main.update_in(w.cx, |m, w, cx| m.close_dialog(w, cx)) }
+        if !matches!(c, Cmd::Undo | Cmd::Redo) && w.main.read_with(w.cx, |m, _| m.tab().and_then(|t| t.snap.as_ref()).is_some_and(|s| s.can_undo)) {
+            w.timed(&mut worst, "undoing it", |w| w.cx.dispatch_action(Run(Cmd::Undo)));
+            w.settle(&mut worst, second * 20);
+        }
+        if worst.0.as_millis() >= 20 { slow.push((worst.0, format!("{:>5} ms  {tab}, {name}: {}", worst.0.as_millis(), worst.1))) }
+    }
+    slow.sort_by_key(|s| std::cmp::Reverse(s.0));
+    println!("{}: {n} commands, {} of them held the window for 20 ms or more", file.display(), slow.len());
+    slow.iter().for_each(|s| println!("{}", s.1));
+    assert!(slow.iter().all(|s| s.0.as_millis() <= 50));
+}

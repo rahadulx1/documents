@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- Checking spelling no longer holds the window up, which took over half a second on pages full of words.
+- Marking a selection for redaction in a very long document no longer holds the window up.
+- Stopping text recognition works at once, also the first time, while macOS is still preparing it.
+- The window opens inside small screens. Its title and the page controls could be cut off.
+- Two kinds of damaged document no longer keep AxPDF busy for ever: a font with an endless table when drawn, and text placed nowhere when saved for Word.
+- Windows: a .zip to use without installing.
+
 ## [0.5.0] - 2026-12-27
 
 Text recognition, converting, comparing and measuring. 0.4.0 was held back by failed tests on Windows, so it was never published; this is the first published preview and has everything listed under 0.4.0, 0.3.0 and 0.2.0 too.

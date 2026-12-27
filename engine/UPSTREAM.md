@@ -22,6 +22,9 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/ops/src/pdf/durable.rs`, `crates/ops/Cargo.toml`: on Windows a save replaces the file in one rename instead of `ReplaceFileW`, which could be cut short with no file left.
 - `crates/ops/src/edit/scan.rs`, `crates/ops/src/edit/ops.rs`: `ReplaceScans` puts a cleaned scan in place of a page's image.
 - `crates/core/src/document.rs`: `forget_ocr`, so recognised words show only once they are in the document.
+- `crates/export/src/docx.rs`: a running head without a height no longer keeps the export going for ever.
+- `vendor/hayro-font/src/program/mod.rs`: a damaged font whose GSUB names too much to go through is drawn unhinted (not in `hayro-font.patch`).
+- `crates/core/src/ocr.rs`: cancelling recognition doesn't wait for the system's recogniser.
 
 Lines we change carry a comment starting `AxPDF:`.
 
