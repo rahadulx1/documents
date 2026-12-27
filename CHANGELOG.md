@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## [0.5.4] - 2026-12-28
 
 Found by redacting a word in each of the first pages of more than a thousand real documents, and by hours of opening damaged ones.
 

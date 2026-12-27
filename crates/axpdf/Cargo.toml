@@ -1,6 +1,6 @@
 [package]
 name = "axpdf"
-version = "0.5.3"
+version = "0.5.4"
 repository = "https://github.com/rahadulx1/axpdf"
 edition.workspace = true
 license.workspace = true
