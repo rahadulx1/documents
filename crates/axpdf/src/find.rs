@@ -8,8 +8,9 @@ use gpui::{prelude::*, *};
 use std::collections::BTreeMap;
 
 pub struct Hit {
-    pub page: usize,
     pub rects: Vec<Rect>,
+    /// Its letters among the page's.
+    pub range: std::ops::Range<usize>,
     pub before: String,
     pub word: String,
     pub after: String,
@@ -51,6 +52,17 @@ impl Find {
     pub fn kept(&self) -> usize {
         self.hits.values().map(Vec::len).sum()
     }
+    /// Pages changed: what was found on them may be elsewhere now, or gone.
+    pub fn forget(&mut self, changed: &axpdf_document::Changed) {
+        let gone = |p: usize| match changed {
+            axpdf_document::Changed::Pages(c) => c.contains(&p),
+            c => *c == axpdf_document::Changed::All,
+        };
+        let before = self.kept();
+        self.hits.retain(|p, _| !gone(*p));
+        self.count = self.count.saturating_sub(before - self.kept());
+        self.now = self.now.filter(|n| !gone(n.0));
+    }
     fn place(&self) -> Option<usize> {
         let (p, i) = self.now?;
         Some(self.hits.range(..p).map(|(_, h)| h.len()).sum::<usize>() + i + 1)
@@ -58,6 +70,10 @@ impl Find {
 }
 
 impl Main {
+    pub fn open_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replacing = true;
+        self.open_find(window, cx);
+    }
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = self.tab().and_then(|t| {
             let f = t.facts.get(&t.sel?.range().0.page)?;
@@ -74,6 +90,7 @@ impl Main {
         self.search(cx);
     }
     pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.replacing = false;
         for t in self.tabs.iter_mut() {
             if let Some(c) = t.find.cancel.take() {
                 c.cancel();
@@ -159,7 +176,7 @@ impl Main {
                         let n = tp.chars.len();
                         let words = |r: std::ops::Range<usize>| tp.text_range(r).replace('\n', " ");
                         batch.push((p.page, hits.into_iter().map(|h| Hit {
-                            page: h.page,
+                            range: h.start..h.end,
                             // With the space a line's end stands for.
                             before: {
                                 let (all, word) = (words(h.start.saturating_sub(24)..h.end), words(h.start..h.end));
@@ -230,6 +247,10 @@ impl Main {
                 .child(toggle("whole", "Whole words", f.whole).on_click(cx.listener(|m, _, _, cx| { if let Some(t) = m.tab_mut() { t.find.whole = !t.find.whole } m.search(cx) })))
                 .when(self.tabs.len() > 1, |d| d.child(toggle("all", "All open files", self.settings.find_all).on_click(cx.listener(|m, _, _, cx| { m.settings.find_all = !m.settings.find_all; m.settings.save(); m.search(cx) }))))
                 .child(step("find-close", "dismiss_16").on_click(cx.listener(|m, _, w, cx| m.close_find(w, cx))))
+                .when(self.replacing, |d| d.child(div().w_full().flex().flex_wrap().items_center().gap_2()
+                    .child(div().w(px(220.)).px_2().py_1().rounded_md().border_1().border_color(c.line).bg(c.field).child(self.replace_field.clone()))
+                    .child(toggle("replace-one", "Replace", false).on_click(cx.listener(|m, _, _, cx| m.replace_hits(false, cx))))
+                    .child(toggle("replace-all", "Replace all", false).on_click(cx.listener(|m, _, _, cx| m.replace_hits(true, cx))))))
                 .into_any_element(),
         )
     }

@@ -317,7 +317,8 @@ fn comments_are_answered_and_judged(cx: &mut TestAppContext) {
 fn a_crash_loses_nothing(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = file(dir.path(), "a.pdf", &["alpha", "bravo"]);
-    let kept = || std::fs::read_dir(dir.path().join("recovery")).unwrap().flatten().filter(|f| !f.file_name().to_string_lossy().starts_with("run-")).count();
+    // (What could be put back: not a file still being written.)
+    let kept = || axpdf_document::recovery::left(&dir.path().join("recovery"), |_| false).len();
     let mut w = open(cx, dir.path(), vec![path.clone()]);
     w.choose(&[0]);
     w.run(Cmd::DeletePages);
@@ -349,4 +350,83 @@ fn two_documents_side_by_side(cx: &mut TestAppContext) {
     w.until("the page arrives", |m| m.tabs[1].layout.pages() == 2);
     assert_eq!(w.words(), ["alpha alpha", "bravo"]);
     w.no_complaint();
+}
+
+fn page_words(w: &Win) -> String {
+    w.main.read_with(w.cx, |m, _| { let t = m.doc().unwrap().text_page(0).unwrap(); t.text_range(0..t.chars.len()) })
+}
+fn click(w: &mut Win, at: Point<Pixels>) {
+    w.cx.simulate_click(at, Modifiers::default());
+    w.idle();
+}
+fn parts(w: &mut Win) {
+    w.until("the page's parts are read", |m| m.tab().is_some_and(|t| t.busy.is_none() && t.content.parts.contains_key(&0)));
+}
+
+#[gpui::test]
+fn text_is_changed_where_it_stands(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let f = file(dir.path(), "a.pdf", &["Hello there"]);
+    let mut w = open(cx, dir.path(), vec![f.clone()]);
+    w.run(Cmd::Use(Tool::Edit));
+    parts(&mut w);
+    let on = w.at(0, 100.0, 86.0);
+    click(&mut w, on);
+    assert!(w.main.read_with(w.cx, |m, _| m.typing.is_none() && m.held().len() == 1), "the first click chooses");
+    click(&mut w, on);
+    assert!(w.main.read_with(w.cx, |m, _| m.typing.is_some()), "the second starts typing");
+    w.cx.simulate_input(" world");
+    // Saving keeps what is being typed.
+    w.run(Cmd::Save);
+    w.until("it is saved", |m| m.tab().is_some_and(|t| t.busy.is_none() && !t.snap.as_ref().unwrap().modified));
+    assert_eq!(page_words(&w).trim(), "Hello there world");
+    let again = Session::open(&f, None).ok().unwrap();
+    assert!(again.document().text_page(0).unwrap().chars.len() > 14);
+    w.run(Cmd::Undo);
+    assert_eq!(page_words(&w).trim(), "Hello there");
+}
+
+#[gpui::test]
+fn text_is_moved_deleted_and_added(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let f = file(dir.path(), "a.pdf", &["Hello there"]);
+    let mut w = open(cx, dir.path(), vec![f]);
+    w.run(Cmd::Use(Tool::Edit));
+    parts(&mut w);
+    let place = |w: &Win| w.main.read_with(w.cx, |m, _| m.tab().unwrap().content.parts[&0].text[0].rect);
+    let before = place(&w);
+    let (a, b) = (w.at(0, 100.0, 86.0), w.at(0, 150.0, 186.0));
+    w.drag(a, b);
+    parts(&mut w);
+    let after = place(&w);
+    assert!((after[0] - before[0] - 50.0).abs() < 1.5 && (after[1] - before[1] - 100.0).abs() < 1.5, "{before:?} {after:?}");
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.held().len()), 1, "it stays chosen");
+    w.run(Cmd::Bold);
+    parts(&mut w);
+    assert!(w.main.read_with(w.cx, |m, _| m.look_is(Cmd::Bold)));
+    w.run(Cmd::Delete);
+    assert_eq!(page_words(&w).trim(), "");
+    w.run(Cmd::Use(Tool::AddText));
+    let at = w.at(0, 80.0, 300.0);
+    click(&mut w, at);
+    w.cx.simulate_input("New words");
+    w.run(Cmd::Escape);
+    assert_eq!(page_words(&w).trim(), "New words");
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.tool), Tool::AddText);
+}
+
+#[gpui::test]
+fn every_match_is_replaced_and_undone_together(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let f = file(dir.path(), "a.pdf", &["one two one"]);
+    let mut w = open(cx, dir.path(), vec![f]);
+    w.run(Cmd::Replace);
+    w.main.update(w.cx, |m, cx| { m.find_field.clone().update(cx, |f, cx| f.set("one", cx)); m.replace_field.clone().update(cx, |f, cx| f.set("six", cx)); m.search(cx) });
+    w.until("both are found", |m| m.tab().unwrap().find.count == 2 && !m.tab().unwrap().find.running);
+    w.main.update(w.cx, |m, cx| m.replace_hits(true, cx));
+    w.idle();
+    assert_eq!(page_words(&w).trim(), "six two six");
+    w.until("the list is searched again", |m| !m.tab().unwrap().find.running && m.tab().unwrap().find.count == 0);
+    w.run(Cmd::Undo);
+    assert_eq!(page_words(&w).trim(), "one two one");
 }

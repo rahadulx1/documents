@@ -20,6 +20,9 @@ pub struct Settings {
     pub comments_by: usize,
     pub comments_show: usize,
     pub find_all: bool,
+    /// For text added to a page.
+    pub font: String,
+    pub size: f64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -34,7 +37,7 @@ pub struct Recent {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { mode: Mode::System, dark_pages: false, author: String::new(), recent: vec![], color: [0.86, 0.15, 0.15], width: 1.5, sidebar: true, stamp: 0, stamp_words: String::new(), comments_by: 0, comments_show: 0, find_all: false }
+        Self { mode: Mode::System, dark_pages: false, author: String::new(), recent: vec![], color: [0.86, 0.15, 0.15], width: 1.5, sidebar: true, stamp: 0, stamp_words: String::new(), comments_by: 0, comments_show: 0, find_all: false, font: "Helvetica".into(), size: 12.0 }
     }
 }
 

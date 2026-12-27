@@ -122,6 +122,8 @@ pub enum Op {
     ReplacePageImage { page: usize, index: usize, image: super::picture::ImageData },
     /// Remove image `index` that page `page` draws.
     RemovePageImage { page: usize, index: usize },
+    /// AxPDF: change shape `index` that page `page` draws (see [`super::page_shapes`]).
+    ChangeShape { page: usize, index: usize, change: super::page_shapes::ShapeChange },
     /// Place page `src_page` (0-based) of `bytes` on page `page`, filling `rect` (page space), as
     /// vectors and text (see [`super::artwork`]).
     PlacePdfPage {
@@ -485,6 +487,7 @@ impl Op {
             Op::RemoveImage { page, id } => super::picture::remove(d, *page, id).map(|_| OpResult::None),
             Op::MovePageImage { page, index, rect } => super::page_images::change(d, *page, *index, super::page_images::Change::To(*rect)).map(|_| OpResult::None),
             Op::ReplacePageImage { page, index, image } => super::page_images::change(d, *page, *index, super::page_images::Change::Replace(image.clone())).map(|_| OpResult::None),
+            Op::ChangeShape { page, index, change } => super::page_shapes::change(d, *page, *index, change).map(|_| OpResult::None),
             Op::RemovePageImage { page, index } => super::page_images::change(d, *page, *index, super::page_images::Change::Remove).map(|_| OpResult::None),
             Op::PlacePdfPage { page, bytes, src_page, rect, opts } => super::artwork::place_pdf_page(d, *page, bytes.clone(), *src_page, *rect, opts).map(|_| OpResult::None),
             Op::PlaceSvg { page, bytes, rect, opts } => super::artwork::place_svg(d, *page, bytes, *rect, opts).map(|_| OpResult::None),

@@ -57,6 +57,7 @@ pub struct Tab {
     pub closed: HashSet<usize>,
     pub files: Option<Arc<Vec<Attachment>>>,
     pub find: Find,
+    pub content: crate::edit::Content,
     pub picked: Option<Picked>,
     /// Every comment, for the panel; read again after each change.
     pub comments: Option<Arc<Vec<crate::tools::Line>>>,
@@ -94,6 +95,14 @@ pub struct Main {
     pub find_field: Entity<Field>,
     pub page_field: Entity<Field>,
     pub note_field: Entity<Field>,
+    pub words_field: Entity<Field>,
+    pub replace_field: Entity<Field>,
+    pub replacing: bool,
+    pub typing: Option<crate::edit::Typing>,
+    pub grab: Option<crate::edit::Grab>,
+    pub last_click: [f64; 2],
+    /// Words the person said are right.
+    pub spell_known: HashSet<String>,
     pub list: UniformListScrollHandle,
     pub quitting: bool,
     /// All pages side by side instead of the page being read.
@@ -145,7 +154,9 @@ impl Main {
         let find_field = cx.new(|cx| Field::new(cx, "Find in document"));
         let page_field = cx.new(|cx| Field::new(cx, ""));
         let note_field = cx.new(|cx| Field::new(cx, "Write a comment").multi());
+        let replace_field = cx.new(|cx| Field::new(cx, "Replace with"));
         let subs = vec![
+            cx.subscribe(&replace_field, |m, _, e: &crate::field::Event, cx| if matches!(e, crate::field::Event::Submit { .. }) { m.replace_hits(false, cx) }),
             cx.subscribe_in(&find_field, window, |m, _, e, w, cx| m.find_event(e, w, cx)),
             cx.subscribe_in(&page_field, window, |m, f, e: &crate::field::Event, w, cx| {
                 if matches!(e, crate::field::Event::Submit { .. }) {
@@ -160,7 +171,7 @@ impl Main {
         window.on_window_should_close(cx, move |w, cx| this.update(cx, |m, cx| m.may_quit(w, cx)).unwrap_or(true));
         let settings = Settings::load();
         let colors = Colors::of(settings.mode, window);
-        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
+        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -232,7 +243,7 @@ impl Main {
         let tab = Tab {
             id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread)),
             zoom: seen.as_ref().map_or(1.0, |s| s.zoom.clamp(MIN_ZOOM, MAX_ZOOM)), fit: seen.as_ref().map_or(Fit::Width, |s| s.fit), x: 0.0, y: 0.0,
-            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), picked: None, comments: None, gathering: false, busy: None, chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
+            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), picked: None, comments: None, gathering: false, busy: None, chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
         };
         self.tabs.push(tab);
         self.at = self.tabs.len() - 1;
@@ -347,6 +358,7 @@ impl Main {
     }
     pub fn select_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if i < self.tabs.len() && i != self.at {
+            self.keep_typing(window, cx);
             self.leave_tab();
             self.at = i;
         }
@@ -355,6 +367,7 @@ impl Main {
         cx.notify();
     }
     pub fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typing(window, cx);
         let Some(t) = self.tabs.get(i) else { return };
         if !t.snap.as_ref().is_some_and(|s| s.modified) {
             return self.remove_tab(i, window, cx);
@@ -403,6 +416,7 @@ impl Main {
 
     /// Whether the window may close now; if not, asks about the first document with changes.
     pub fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.keep_typing(window, cx);
         match self.tabs.iter().position(|t| t.busy.is_some() || t.snap.as_ref().is_some_and(|s| s.modified)) {
             Some(i) if self.tabs[i].busy.is_some() => {
                 self.say("Still working. The window can close when it's done.", false, cx);
@@ -480,6 +494,7 @@ impl Main {
             Changed::All => t.facts.clear(),
             Changed::Nothing => {}
         }
+        t.content.stale(&snap.changed);
         t.reading.clear();
         t.picked = None;
         if whole {
@@ -498,6 +513,13 @@ impl Main {
             }
         }
         t.snap = Some(snap);
+        if how != Changed::Nothing && self.tab().is_some_and(|t| t.id == id && t.find.open) {
+            if self.replacing {
+                self.search(cx);
+            } else if let Some(t) = self.tab_mut() {
+                t.find.forget(&how);
+            }
+        }
         if let Some(old) = old.filter(|o| *o != new) {
             self.tiles.replace(old, new, |p| match &how {
                 Changed::Pages(c) => !c.contains(&p),
@@ -692,6 +714,14 @@ impl Main {
             }
             return;
         }
+        // Whatever is asked for, what is being typed on the page is kept first; how it looks can
+        // change while typing goes on.
+        if !matches!(c, Cmd::Bold | Cmd::Italic | Cmd::Bigger | Cmd::Smaller | Cmd::AlignLeft | Cmd::AlignCenter | Cmd::AlignRight | Cmd::TextLook | Cmd::ZoomIn | Cmd::ZoomOut) && self.typing.is_some() {
+            self.keep_typing(window, cx);
+            if c == Cmd::Escape {
+                return;
+            }
+        }
         match c {
             Cmd::Open => return self.ask_files("Open", true, window, cx, |m, f, w, cx| m.open_files(f, w, cx)),
             Cmd::Quit => {
@@ -761,9 +791,10 @@ impl Main {
             Cmd::SaveAs => self.save_as(SaveKind::Normal, false, window, cx),
             Cmd::Undo if t.snap.as_ref().is_some_and(|s| s.can_undo) => self.edit(Changed::All, |s| s.undo(), cx),
             Cmd::Redo if t.snap.as_ref().is_some_and(|s| s.can_redo) => self.edit(Changed::All, |s| s.redo(), cx),
-            Cmd::Copy => self.copy_selection(cx),
+            Cmd::Copy => if !self.copy_held(cx) { self.copy_selection(cx) },
             Cmd::SelectAll => self.select_all(cx),
-            Cmd::Delete => self.delete_picked(cx),
+            Cmd::Delete => if !self.delete_held(cx) { self.delete_picked(cx) },
+            Cmd::Replace => self.open_replace(window, cx),
             Cmd::Find => self.open_find(window, cx),
             Cmd::FindNext => self.find_step(false, cx),
             Cmd::FindPrevious => self.find_step(true, cx),
@@ -805,6 +836,13 @@ impl Main {
             Cmd::Use(tool) => {
                 self.tool = if self.tool == tool { Tool::Select } else { tool };
                 self.draft = None;
+                if let Some(t) = self.tab_mut() {
+                    t.content.held = None;
+                    t.picked = None;
+                }
+                if self.editing() && let Some(t) = self.tab_mut() {
+                    t.sel = None;
+                }
                 self.use_on_selection(cx);
             }
             Cmd::Properties => self.show_properties(window, cx),
@@ -813,13 +851,14 @@ impl Main {
                     if t_find_open(self) {
                         self.close_find(window, cx);
                     } else if let Some(t) = self.tab_mut() {
-                        if t.sel.take().is_none() && t.picked.take().is_none() {
+                        if t.content.held.take().is_none() && t.sel.take().is_none() && t.picked.take().is_none() {
                             self.tool = Tool::Select;
                         }
                     }
                 }
                 window.focus(&self.focus, cx);
             }
+            c if self.edit_command(c, window, cx) => {}
             c => drop(self.organise(c, window, cx) || self.share_comments(c, window, cx)),
         }
         cx.notify();

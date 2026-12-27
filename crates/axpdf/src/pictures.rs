@@ -6,6 +6,7 @@
 
 use crate::app::{Main, State};
 use crate::commands::{Cmd, Panel, Tool};
+use crate::edit::Part;
 use crate::theme::Mode;
 use core::prelude::v1::test;
 use gpui::*;
@@ -27,7 +28,7 @@ impl Camera {
             self.cx.run_until_parked();
             let busy = self.window.update(&mut self.cx, |m, w, _| {
                 w.refresh();
-                m.tabs.iter().any(|t| t.busy.is_some() || matches!(t.state, State::Opening) || t.find.running)
+                m.tabs.iter().any(|t| t.busy.is_some() || m.editing() && t.content.parts.is_empty() || matches!(t.state, State::Opening) || t.find.running)
             }).unwrap();
             self.cx.update_window(self.window.into(), |_, w, cx| w.draw(cx).clear(cx)).unwrap();
             calm = if busy { 0 } else { calm + 1 };
@@ -52,9 +53,9 @@ impl Camera {
     }
 }
 
-#[test]
-fn pictures() {
-    let Some(dir) = std::env::var_os("AXPDF_PICTURES").map(PathBuf::from) else { return };
+/// The window with a copy of the document to open, if pictures are asked for.
+fn camera(part: &str) -> Option<(Camera, PathBuf, tempfile::TempDir)> {
+    let Some(dir) = std::env::var_os("AXPDF_PICTURES").map(|d| PathBuf::from(d).join(part)) else { return None };
     std::fs::create_dir_all(&dir).unwrap();
     let own = tempfile::tempdir().unwrap();
     crate::settings::TEST_FILE.set(Some(own.path().join("settings.json")));
@@ -69,7 +70,12 @@ fn pictures() {
         crate::commands::bind(cx);
     });
     let window = cx.open_window(size(px(1280.), px(820.)), |w, cx| cx.new(|cx| Main::new(w, cx))).unwrap();
-    let mut c = Camera { cx, window, dir, n: 0 };
+    Some((Camera { cx, window, dir, n: 0 }, copy, own))
+}
+
+#[test]
+fn pictures() {
+    let Some((mut c, copy, _own)) = camera("main") else { return };
     c.act(|m, _, _| m.settings.mode = Mode::Dark);
     c.shoot("welcome");
     c.act(|m, w, cx| m.open_files(vec![copy], w, cx));
@@ -104,4 +110,39 @@ fn pictures() {
     c.run(Cmd::Find);
     c.act(|m, _, cx| { m.find_field.clone().update(cx, |f, cx| f.set("the", cx)); m.search(cx) });
     c.shoot("find");
+}
+
+#[test]
+fn pictures_of_editing() {
+    let Some((mut c, copy, _own)) = camera("edit") else { return };
+    c.act(|m, _, cx| { m.settings.mode = Mode::Light; m.ribbon = 1; cx.notify() });
+    c.act(|m, w, cx| m.open_files(vec![copy], w, cx));
+    c.run(Cmd::Use(Tool::Edit));
+    c.shoot("outlines");
+    let hold = |m: &mut Main, p: Part| m.tab_mut().unwrap().content.held = Some((0, vec![p]));
+    c.act(|m, w, cx| { hold(m, Part::Text(0)); m.open_held(w, cx) });
+    c.act(|m, _, cx| m.words_field.clone().update(cx, |f, cx| f.set("Welcome, typed on the page", cx)));
+    c.shoot("typing");
+    c.run(Cmd::Save);
+    c.act(|m, _, _| hold(m, Part::Text(0)));
+    c.run(Cmd::Bold);
+    c.shoot("bold");
+    let png = include_bytes!("../../../assets/icon/axpdf-1024.png").to_vec();
+    c.act(|m, _, cx| m.add_picture("icon.png".into(), png, cx));
+    c.shoot("picture");
+    c.run(Cmd::TextLook);
+    c.shoot("text-dialog");
+    c.act(|m, w, cx| m.close_dialog(w, cx));
+    c.run(Cmd::Escape);
+    c.act(|m, w, cx| m.ask_link(Some((0, [72.0, 100.0, 200.0, 120.0])), None, w, cx));
+    c.shoot("link-dialog");
+    c.act(|m, w, cx| m.close_dialog(w, cx));
+    c.act(|m, _, _| m.settings.mode = Mode::Dark);
+    c.run(Cmd::Replace);
+    c.act(|m, _, cx| { m.find_field.clone().update(cx, |f, cx| f.set("the", cx)); m.replace_field.clone().update(cx, |f, cx| f.set("this", cx)); m.search(cx) });
+    c.shoot("replace");
+    c.act(|m, _, cx| m.replace_hits(true, cx));
+    c.shoot("replaced");
+    c.run(Cmd::Spelling);
+    c.shoot("spelling");
 }

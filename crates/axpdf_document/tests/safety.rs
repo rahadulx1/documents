@@ -70,22 +70,37 @@ fn sequences(from: u64, count: u64) {
         s.save(Some(&path), SaveKind::Normal).unwrap();
         // Every state since the file was opened afresh, and where in them we are.
         let (mut past, mut at) = (vec![look(&mut s)], 0);
+        // Where a save wrote the file whole. Undo goes on past it; what was done after it can't
+        // then be redone.
+        let mut walls: Vec<usize> = vec![];
+        let can = |s: &Session| { let k = s.snapshot(axpdf_document::Changed::Nothing); (k.can_undo, k.can_redo) };
         for n in 0..10 {
             match d.roll(10) {
-                0 | 1 if at > 0 => {
+                0 | 1 if at > 0 && can(&s).0 => {
                     s.undo().unwrap();
+                    while walls.last().is_some_and(|w| *w >= at) {
+                        past.truncate(at + 1);
+                        walls.pop();
+                    }
                     at -= 1;
                 }
                 2 if at + 1 < past.len() => {
+                    assert!(can(&s).1, "sequence {seed}, step {n}: nothing to redo");
                     s.redo().unwrap();
                     at += 1;
                 }
                 3 | 4 => {
+                    let was = s.document().id();
                     s.save(None, if d.roll(4) == 0 { SaveKind::Compact } else { SaveKind::Normal }).unwrap();
                     let mut again = Session::open(&path, None).unwrap();
                     assert_eq!(look(&mut again), past[at], "sequence {seed}, step {n}: the saved file differs");
+                    if s.document().id() != was {
+                        past.truncate(at + 1);
+                        walls.push(at);
+                    }
                     if d.roll(2) == 0 || !s.snapshot(axpdf_document::Changed::Nothing).can_undo {
                         (s, past, at) = (again, vec![past.swap_remove(at)], 0);
+                        walls.clear();
                     }
                 }
                 _ => {

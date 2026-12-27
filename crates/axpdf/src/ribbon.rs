@@ -3,6 +3,7 @@
 
 use crate::app::Main;
 use crate::commands::{Cmd, Panel, Run, Tool, keys_of};
+use crate::edit::Part;
 use crate::layout::{Fit, Spread};
 use crate::theme::{Colors, Mode, icon};
 use gpui::{prelude::*, *};
@@ -16,6 +17,15 @@ const TABS: &[(&str, &[Group])] = &[
         Group("Edit", &[Item("Undo", "arrow_undo_16", Cmd::Undo), Item("Redo", "arrow_redo_16", Cmd::Redo), Item("Copy", "copy_16", Cmd::Copy)]),
         Group("Tools", &[Item("Select", "text_font_24", Cmd::Use(Tool::Select)), Item("Hand", "arrow_move_24", Cmd::Use(Tool::Hand)), Item("Find", "search_32", Cmd::Find)]),
         Group("Zoom", &[Item("Actual size", "number_symbol_32", Cmd::ActualSize), Item("Fit width", "zoom_fit_24", Cmd::FitWidth), Item("Fit page", "page_fit_24", Cmd::FitPage)]),
+    ]),
+    ("Edit", &[
+        Group("Content", &[Item("Edit content", "ax_edit_text", Cmd::Use(Tool::Edit)), Item("Add text", "ax_add_text", Cmd::Use(Tool::AddText)), Item("Add picture", "image_32", Cmd::AddPicture), Item("Link", "link_32", Cmd::Use(Tool::Link))]),
+        Group("Text", &[Item("Font", "text_font_24", Cmd::TextLook), Item("Bold", "ax_bold", Cmd::Bold), Item("Italic", "ax_italic", Cmd::Italic), Item("Larger", "ax_bigger", Cmd::Bigger), Item("Smaller", "ax_smaller", Cmd::Smaller)]),
+        Group("Paragraph", &[Item("Left", "ax_align_left", Cmd::AlignLeft), Item("Centre", "ax_align_center", Cmd::AlignCenter), Item("Right", "ax_align_right", Cmd::AlignRight), Item("Split", "ax_break", Cmd::SplitText), Item("Join", "ax_join", Cmd::JoinText)]),
+        Group("Picture", &[Item("Turn", "ax_rotate_right", Cmd::TurnPicture), Item("Crop", "crop_32", Cmd::CropPicture), Item("Replace", "arrow_sync_24", Cmd::ReplacePicture), Item("Save picture", "arrow_export_24", Cmd::SavePicture)]),
+        Group("Shape", &[Item("To front", "ax_front", Cmd::ToFront), Item("To back", "ax_back", Cmd::ToBack)]),
+        Group("Arrange", &[Item("Line up", "ax_line_up", Cmd::LineUp)]),
+        Group("Words", &[Item("Replace", "ax_replace", Cmd::Replace), Item("Spelling", "text_grammar_checkmark_24", Cmd::Spelling)]),
     ]),
     ("Comment", &[
         Group("Mark text", &[Item("Highlight", "text_effects_24", Cmd::Use(Tool::Highlight)), Item("Underline", "text_underline_16", Cmd::Use(Tool::Underline)), Item("Strike out", "subtract_12", Cmd::Use(Tool::Strike)), Item("Squiggly", "text_grammar_checkmark_24", Cmd::Use(Tool::Squiggly))]),
@@ -72,7 +82,9 @@ impl Main {
             Cmd::Save => (s.is_some_and(|s| s.modified), false),
             Cmd::Undo => (s.is_some_and(|s| s.can_undo), false),
             Cmd::Redo => (s.is_some_and(|s| s.can_redo), false),
-            Cmd::Copy => (t.is_some_and(|t| t.sel.is_some()), false),
+            Cmd::Copy => (t.is_some_and(|t| t.sel.is_some() || t.content.held.is_some()), false),
+            Cmd::Bold | Cmd::Italic | Cmd::AlignLeft | Cmd::AlignCenter | Cmd::AlignRight => (open && (self.typing.is_some() || t.is_some_and(|t| t.content.held.is_some())), self.look_is(c)),
+            Cmd::Bigger | Cmd::Smaller | Cmd::SplitText | Cmd::JoinText | Cmd::LineUp => (open && (self.typing.is_some() || t.is_some_and(|t| t.content.held.is_some())), false),
             Cmd::Use(k) => (open, open && self.tool == k),
             Cmd::Spread(p) => (open, t.is_some_and(|t| t.layout.spread() == p)),
             Cmd::FitWidth => (open, t.is_some_and(|t| t.fit == Fit::Width)),
@@ -91,7 +103,11 @@ impl Main {
                 .on_click(cx.listener(move |m, _, _, cx| { m.ribbon = i; cx.notify() }))
         }).collect::<Vec<_>>();
         let (name, groups) = TABS[self.ribbon.min(TABS.len() - 1)];
-        let groups = groups.iter().map(|Group(title, items)| {
+        // Tools for pictures and shapes show in place of those for text while one is chosen.
+        let held = self.held();
+        let (picture, shape) = (crate::edit::only(&held, |h| matches!(h, Part::Image(_))), crate::edit::only(&held, |h| matches!(h, Part::Shape(_))));
+        let shown = |g: &str| match g { "Text" | "Paragraph" => !picture && !shape, "Picture" => picture, "Shape" => shape, _ => true };
+        let groups = groups.iter().filter(|g| name != "Edit" || shown(g.0)).map(|Group(title, items)| {
             let buttons = items.iter().map(|Item(label, pic, cmd)| {
                 let (can, on) = self.state(*cmd);
                 let cmd = *cmd;
@@ -106,7 +122,7 @@ impl Main {
         }).collect::<Vec<_>>();
         div().flex_none().bg(c.surface).border_b_1().border_color(c.line)
             .child(div().flex().px_2().children(tabs))
-            .child(div().id("band").h(px(82.)).flex().px_1().py_1().overflow_x_scroll().children(groups).when(name == "Comment", |d| d.child(self.palette(c, cx))))
+            .child(div().id("band").h(px(82.)).flex().px_1().py_1().overflow_x_scroll().children(groups).when(name == "Comment", |d| d.child(self.palette(c, cx))).when(name == "Edit" && !picture, |d| d.child(self.palette(c, cx))))
     }
 
     fn group(_: &str, c: Colors) -> Div {
@@ -118,15 +134,16 @@ impl Main {
         let dots = PALETTE.iter().enumerate().map(|(i, k)| {
             let k = *k;
             div().id(("color", i)).size(px(22.)).rounded_full().cursor_pointer().border_2().border_color(if k == now { c.text } else { c.surface }).bg(crate::view::rgb3(k))
-                .on_click(cx.listener(move |m, _, _, cx| { m.settings.color = k; m.settings.save(); cx.notify() }))
+                .on_click(cx.listener(move |m, _, _, cx| { m.settings.color = k; m.settings.save(); if m.typing.is_some() || !m.held().is_empty() { m.restyle(axpdf_document::content::Restyle { color: Some(k), ..Default::default() }, cx) } cx.notify() }))
         }).collect::<Vec<_>>();
         let widths = [("Thin", 1.0), ("Medium", 2.5), ("Thick", 5.0)].map(|(n, w)| {
             let on = self.settings.width == w;
             div().id(n).px_2().rounded_md().cursor_pointer().bg(if on { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover)).child(n)
                 .on_click(cx.listener(move |m, _, _, cx| { m.settings.width = w; m.settings.save(); cx.notify() }))
         });
-        Self::group("Style", c).px_2().child(div().flex().gap_1().pt_1().children(dots)).child(div().flex().gap_1().children(widths))
-            .child(div().text_center().text_color(c.muted).text_size(px(10.5)).line_height(px(13.)).child("Colour and width"))
+        Self::group("Style", c).px_2().child(div().flex().gap_1().pt_1().children(dots))
+            .when(TABS[self.ribbon.min(TABS.len() - 1)].0 != "Edit", |d| d.child(div().flex().gap_1().children(widths)))
+            .child(div().text_center().text_color(c.muted).text_size(px(10.5)).line_height(px(13.)).child(if TABS[self.ribbon.min(TABS.len() - 1)].0 == "Edit" { "Colour" } else { "Colour and width" }))
     }
 }
 

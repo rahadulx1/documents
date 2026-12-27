@@ -71,6 +71,9 @@ if [ "$build" = 1 ]; then
 fi
 
 target=${CARGO_TARGET_DIR:-target}
+mkdir -p "$target"
+# Inno Setup takes relative paths from the script's folder, not from here.
+target=$(cd "$target" && pwd)
 release="$target/${triple:+$triple/}dist"
 [ -f "$release/axpdf.exe" ] || { echo "windows.sh: no release binary at $release/axpdf.exe" >&2; exit 1; }
 

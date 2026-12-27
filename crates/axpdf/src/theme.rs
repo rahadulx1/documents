@@ -32,6 +32,7 @@ pub enum Mode {
 /// Every colour the window uses.
 #[derive(Clone, Copy)]
 pub struct Colors {
+    #[cfg(test)]
     pub dark: bool,
     pub title: Hsla,
     pub surface: Hsla,
@@ -57,6 +58,7 @@ fn c(v: u32) -> Hsla {
 impl Colors {
     pub fn light() -> Self {
         Self {
+            #[cfg(test)]
             dark: false,
             title: c(0xEBEDF2),
             surface: c(0xFAFAFA),
@@ -77,6 +79,7 @@ impl Colors {
     }
     pub fn dark() -> Self {
         Self {
+            #[cfg(test)]
             dark: true,
             title: c(0x1B1C1F),
             surface: c(0x292929),

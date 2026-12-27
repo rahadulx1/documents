@@ -12,6 +12,9 @@ use, the OCR model list, and the sample files their tests read.
 |---|---|---|
 | `crates/ops/src/pdf/durable.rs`, `doc.rs` | On macOS, files over 64 MB are cloned, not copied, for an added update | A note in a 1.19 GB scan took 4.5 s to save |
 - `crates/ops/src/pdf/source.rs`: `Source::engine_pdf`, for showing a recovered document.
+- `crates/ops/src/edit/page_shapes.rs` (new) and `Op::ChangeShape`: picking and changing drawn shapes.
+- `crates/ops/src/edit/text/block.rs`: a justified paragraph's last line isn't stretched when it becomes short, and drawings (pen lines, shapes, stamps) taller than two and a half lines don't move with a word under them. Moving text takes the highlights, underlines and links on it along.
+- `crates/core/tests/it/limits.rs`: four times the time allowed on build machines.
 
 Lines we change carry a comment starting `AxPDF:`.
 

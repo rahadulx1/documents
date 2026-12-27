@@ -4,6 +4,7 @@
 mod app;
 mod commands;
 mod dialog;
+mod edit;
 mod field;
 mod find;
 mod layout;
@@ -13,6 +14,7 @@ mod printing;
 mod rescue;
 mod ribbon;
 mod settings;
+mod spell;
 mod split;
 mod theme;
 mod tiles;

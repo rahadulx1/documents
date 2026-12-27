@@ -62,6 +62,11 @@ impl Session {
     /// when there are none. Protected documents are left out (the file would hold in clear what
     /// their password protects), as are documents never saved, which have no file to go back to.
     pub fn keep_recovery(&mut self, dir: &Path) -> Result<()> {
+        if self.rewritten {
+            // The file its changes were made on is no longer there to put them back on.
+            self.drop_recovery(dir);
+            return Ok(());
+        }
         let Some(path) = self.path().map(Path::to_path_buf) else { return Ok(()) };
         let io = |e: std::io::Error| Error::new(ErrorKind::Io, e.to_string());
         if !self.is_modified() {

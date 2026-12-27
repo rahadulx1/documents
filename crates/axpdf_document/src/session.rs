@@ -66,6 +66,13 @@ pub struct Session {
     /// step beginning there.
     groups: std::collections::HashMap<u64, usize>,
     regroups: std::collections::HashMap<u64, usize>,
+    /// The document's usual type sizes, for telling paragraphs (see `content.rs`).
+    pub(crate) pass: Option<std::sync::Arc<reader_export::Pass>>,
+    /// The document as it was edited before a save wrote it whole: undo goes on in it.
+    past: Option<Box<Session>>,
+    /// Taken up again from `past`: the file on disk is a later writing of it, not what its
+    /// changes were made on, so only a whole writing can follow.
+    pub(crate) rewritten: bool,
 }
 
 fn stamp_of(path: &Path) -> Option<(u64, i128)> {
@@ -90,7 +97,7 @@ impl Session {
     fn new(doc: Document, path: Option<PathBuf>, password: Option<&str>) -> Session {
         let unsaved = path.is_none();
         let opened = path.as_deref().and_then(stamp_of).map_or(0, |s| s.1);
-        Session { groups: Default::default(), regroups: Default::default(),
+        Session { groups: Default::default(), regroups: Default::default(), pass: None, past: None, rewritten: false,
             shown: doc.clone(),
             base: doc,
             edit: None,
@@ -153,7 +160,7 @@ impl Session {
             path: self.path.clone(),
             revision: self.revision,
             modified: self.is_modified(),
-            can_undo: self.edit.as_ref().is_some_and(|e| e.can_undo()),
+            can_undo: self.can_undo(),
             can_redo: self.edit.as_ref().is_some_and(|e| e.can_redo()),
             changed,
         }
@@ -185,6 +192,11 @@ impl Session {
         self.refresh_or_undo(n)?;
         self.groups.insert(self.mark(), n);
         Ok(())
+    }
+
+    /// Show what the editor holds after it was changed directly.
+    pub(crate) fn show(&mut self) -> Result<()> {
+        self.refresh()
     }
 
     fn refresh_or_undo(&mut self, steps: usize) -> Result<()> {
@@ -223,7 +235,18 @@ impl Session {
         r
     }
 
+    fn can_undo(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.can_undo()) || self.past.as_ref().is_some_and(|p| p.can_undo())
+    }
+
     pub fn undo(&mut self) -> Result<()> {
+        if !self.edit.as_ref().is_some_and(|e| e.can_undo())
+            && let Some(p) = self.past.take()
+        {
+            let revision = self.revision;
+            *self = *p;
+            self.revision = revision;
+        }
         let n = self.groups.get(&self.mark()).copied().unwrap_or(1);
         self.editor()?.undo_many(n)?;
         self.regroups.insert(self.mark(), n);
@@ -279,6 +302,9 @@ impl Session {
                 o.encrypt = Some(e);
             }
         }
+        if self.rewritten {
+            o.mode = reader_ops::edit::SaveMode::Rewrite;
+        }
         if keep {
             self.keep_password(&mut o)?;
         }
@@ -289,8 +315,20 @@ impl Session {
         if rewrote || report.mode != "incremental" || !in_place {
             let doc = Document::open_with_password(&path, password.as_deref())?;
             let revision = self.revision + 1;
-            *self = Session::new(doc, Some(path), password.as_deref());
+            let now = Session::new(doc, Some(path.clone()), password.as_deref());
+            let mut old = std::mem::replace(self, now);
             self.revision = revision;
+            if !rewrote {
+                old.saved_mark = old.mark();
+                old.saved_file = stamp_of(&path);
+                old.path = Some(path);
+                old.rewritten = true;
+                // Two saves back is as far as undo goes: each holds the whole document's edits.
+                if let Some(p) = old.past.as_mut() {
+                    p.past = None;
+                }
+                self.past = Some(Box::new(old));
+            }
         } else {
             self.saved_file = stamp_of(&path);
             self.saved_mark = self.editor()?.state_mark();

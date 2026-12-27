@@ -15,6 +15,8 @@ pub enum Drag {
     Bar { grip: f64 },
     /// Drawing with a tool, or moving a picked comment (see `tools.rs`).
     Tool,
+    /// Moving or resizing parts of the page (see `edit.rs`).
+    Part,
     Erase,
 }
 
@@ -73,6 +75,8 @@ impl Main {
         let cursor = match (self.tool, &self.drag) {
             (_, Some(Drag::Pan { .. })) => CursorStyle::ClosedHand,
             (Tool::Hand, _) => CursorStyle::OpenHand,
+            (Tool::Edit, _) => CursorStyle::Arrow,
+            (Tool::AddText, _) => CursorStyle::IBeam,
             (Tool::Select, _) => match at {
                 Some((p, q)) if self.link_at(p, q).is_some() => CursorStyle::PointingHand,
                 Some((p, q)) if self.comment_at(p, q).is_some() => CursorStyle::Arrow,
@@ -98,6 +102,7 @@ impl Main {
             .child(canvas(|_, _, _| (), move |b, _, window, cx| this.update(cx, |m, cx| m.paint(b, c, window, cx))).size_full())
             .children(self.find_bar(c, cx))
             .children(self.tool_overlay(c, cx))
+            .children(self.typing_view(c, cx))
             .into_any_element()
     }
 
@@ -105,6 +110,8 @@ impl Main {
         self.view = b;
         let v = self.view_size();
         let theme = self.page_theme();
+        let editing = self.editing();
+        let over = if editing { self.page_point(window.mouse_position()) } else { None };
         self.tiles.begin(window);
         let Some(t) = self.tabs.get_mut(self.at) else { return };
         t.settle(v);
@@ -163,6 +170,15 @@ impl Main {
             }
         });
         self.tiles.end(jobs);
+        if editing && let Some(t) = self.tab() {
+            let (zoom, y) = (t.zoom, t.y);
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| for p in pages.clone() {
+                let r = t.layout.place(p, zoom, wide);
+                let place = |q: [f64; 4]| Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32)));
+                self.paint_parts(p, &place, c, over, window);
+            });
+            self.read_parts(pages.clone(), cx);
+        }
         if let Some((y, h)) = self.bar() {
             let at = Bounds::new(point(b.right() - px(10.), b.top() + px(y as f32 + 2.)), size(px(7.), px(h as f32 - 4.)));
             window.paint_quad(fill(at, c.muted.opacity(if matches!(self.drag, Some(Drag::Bar { .. })) { 0.9 } else { 0.5 })).corner_radii(px(4.)));
@@ -197,6 +213,9 @@ impl Main {
     }
 
     fn down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // What was being typed on the page is kept by a click elsewhere.
+        let typed = self.typing.is_some();
+        self.keep_typing(window, cx);
         window.focus(&self.focus, cx);
         // Or the window would take the keyboard back from the card a click opens.
         window.prevent_default();
@@ -208,7 +227,11 @@ impl Main {
             return self.moved_bar(vy, grip, cx);
         }
         let Some((page, p)) = self.page_point(e.position) else { return };
+        self.last_click = [p.x as f64, p.y as f64];
         match self.tool {
+            Tool::Edit | Tool::Link => self.edit_down(page, p, e, window, cx),
+            Tool::AddText if typed => {}
+            Tool::AddText => if self.on_page(page, p) { self.start_text(page, p, "", window, cx) },
             Tool::Hand => self.start_pan(e.position),
             Tool::Stamp => self.place_stamp(page, [p.x as f64, p.y as f64], cx),
             Tool::Eraser => {
@@ -293,6 +316,7 @@ impl Main {
                 }
             }
             Some(Drag::Tool) => self.move_draft(e.position, e.modifiers.shift),
+            Some(Drag::Part) => self.edit_moved(e.position, e.modifiers.shift),
             Some(Drag::Erase) => if let Some((page, p)) = self.page_point(e.position) {
                 self.erase_at(page, p, cx);
             },
@@ -312,6 +336,7 @@ impl Main {
                 self.use_on_selection(cx);
             }
             Some(Drag::Tool) => self.finish_draft(window, cx),
+            Some(Drag::Part) => self.edit_up(window, cx),
             _ => {}
         }
         cx.notify();

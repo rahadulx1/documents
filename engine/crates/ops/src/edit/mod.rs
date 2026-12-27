@@ -53,6 +53,8 @@ pub mod repair;
 pub mod scan;
 pub mod script_author;
 pub mod page_images;
+// AxPDF: shapes can be picked and changed.
+pub mod page_shapes;
 pub mod pdfa;
 pub mod picture;
 pub mod plugin;

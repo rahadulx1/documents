@@ -103,6 +103,8 @@ fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) 
     std::thread::spawn(move || {
         tx.send(hayro_interpret::hayro_syntax::with_max_decoded_len(LIMIT, f))
     });
+    // AxPDF: shared build machines are slow, and it's running for ever that's looked for.
+    let secs = if std::env::var_os("CI").is_some() { secs * 4 } else { secs };
     match rx.recv_timeout(Duration::from_secs(secs)) {
         Ok(v) => v,
         Err(RecvTimeoutError::Timeout) => panic!("still running after {secs} s"),

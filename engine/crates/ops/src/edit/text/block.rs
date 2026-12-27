@@ -631,6 +631,10 @@ impl Prep {
                 continue;
             }
             let quadded = a.quadded;
+            // AxPDF: a drawing over several lines belongs to no one character: it stays where it is.
+            if matches!(&a.subtype[..], b"Ink" | b"Line" | b"Square" | b"Circle" | b"Polygon" | b"PolyLine" | b"Stamp" | b"FreeText") && a.rect[3] - a.rect[1] > 2.5 * em {
+                continue;
+            }
             if !text_marks(&a.subtype) {
                 // (A note's icon and the like: the character under it, else its line's nearest.)
                 let pt = a.points[0];
@@ -1257,6 +1261,11 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
         let hard = segs[r.end - 1].hard_break;
         let last = j == segs.len() || hard;
         let spread = justified && (gaps(&r) > 0 || fill == Fill::Chars) && (!last || (!hard && !ends_short));
+        // AxPDF: a last line that used to reach the margin and is now short of it isn't pulled wide.
+        let spread = spread && (!last || match fill {
+            Fill::Chars => tc_for(&r, k, width) <= tc_hi + 0.02 * size,
+            _ => (width - content(&r, own(k).0)) / gaps(&r).max(1) as f64 <= most,
+        });
         // The line's spacing: natural, or spread to the margin the producer's way.
         let (tc, tw) = own(k);
         let (tc, tw, space) = match fill {
@@ -2100,6 +2109,38 @@ fn target_walk<'a>(d: &'a EditDoc, page: usize, target: &TextTarget, cache: &Fon
     }
 }
 
+/// AxPDF: the text marks and links all of whose quads (or box) are on the runs in `boxes` (page
+/// space), and their pop-ups. One that also marks other text stays with that.
+fn marks_on(d: &EditDoc, pid: Ref, boxes: &[[f64; 4]]) -> Vec<Obj> {
+    let to_page = PageGeom::of(d, pid).to_page();
+    let list = d.get_dict(pid).and_then(|pd| d.dget(&pd, b"Annots")).and_then(|a| a.as_array().cloned()).unwrap_or_default();
+    let mut out = Vec::new();
+    for a in list {
+        let Some(ad) = d.resolve(&a).as_dict().cloned() else { continue };
+        if a.as_ref().is_none() || !matches!(ad.name(b"Subtype").unwrap_or(b""), b"Link" | b"Highlight" | b"Underline" | b"StrikeOut" | b"Squiggly") {
+            continue;
+        }
+        let nums = |k: &[u8]| -> Vec<f64> { d.dget(&ad, k).and_then(|o| o.as_array().cloned()).unwrap_or_default().iter().filter_map(|x| d.resolve(x).as_f64()).collect() };
+        let (q, r) = (nums(b"QuadPoints"), nums(b"Rect"));
+        let mids: Vec<Point> = if q.len() >= 8 {
+            q.chunks_exact(8).map(|c| Point::new((c[0] + c[2] + c[4] + c[6]) / 4.0, (c[1] + c[3] + c[5] + c[7]) / 4.0)).collect()
+        } else if r.len() == 4 {
+            vec![Point::new((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0)]
+        } else {
+            continue;
+        };
+        let on = |p: &Point| {
+            let p = to_page * *p;
+            boxes.iter().any(|b| p.x >= b[0] - 1.0 && p.x <= b[2] + 1.0 && p.y >= b[1] - 2.0 && p.y <= b[3] + 2.0)
+        };
+        if mids.iter().all(on) {
+            out.push(a.clone());
+            out.extend(ad.get(b"Popup").filter(|o| o.as_ref().is_some()).cloned());
+        }
+    }
+    out
+}
+
 /// Move `target`'s text on `page` by `delta` points (page space, positive right and down): its own
 /// show operators kept, so font, encoding, kerning, colour and turning stay as they were. Returns
 /// the box it now fills and its lines' boxes (for a block, its shifted lines).
@@ -2145,9 +2186,18 @@ pub fn move_text(d: &mut EditDoc, page: usize, target: &TextTarget, delta: [f64;
         let rect = lines.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, l| [r[0].min(l[0]), r[1].min(l[1]), r[2].max(l[2]), r[3].max(l[3])]);
         return Ok((rect, lines));
     }
+    // AxPDF: highlights, underlines and links on the text go with it.
+    let boxes: Vec<[f64; 4]> = selected.iter().map(|s| s.rect).collect();
+    let marks = marks_on(d, w.pid, &boxes);
     let edits = translate_edits(&w, &selected, delta, MOVE_REFUSE)?;
     let run_rect = if let TextTarget::Run(index) = target { Some(shift(w.shows[*index].rect)) } else { None };
+    let pid = w.pid;
     write_set(d, (w.content, w.spans, w.parts), w.pid, vec![], edits)?;
+    let user = PageGeom::of(d, pid).to_page().inverse();
+    let by = Affine::translate((user * Point::new(dx, dy)) - (user * Point::ZERO));
+    for a in &marks {
+        super::super::crop::move_annot(d, a, &by);
+    }
     let lines: Vec<[f64; 4]> = match target {
         TextTarget::Run(_) => vec![run_rect.unwrap_or_default()],
         TextTarget::Block(lines) => lines.iter().map(|&r| shift(r)).collect(),

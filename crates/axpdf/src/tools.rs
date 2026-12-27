@@ -84,7 +84,7 @@ impl Draft {
         let (Some(a), Some(b)) = (self.points.first(), self.points.last()) else { return };
         let mut path = PathBuilder::stroke(width);
         match self.tool {
-            Tool::Rect | Tool::TextBox | Tool::Crop => {
+            Tool::Rect | Tool::TextBox | Tool::Crop | Tool::CropPicture | Tool::Link => {
                 let r = corners(*a, *b);
                 let r = Bounds::from_corners(at(&[r[0], r[1]]), at(&[r[2], r[3]]));
                 return window.paint_quad(outline(r, color, BorderStyle::Solid).border_widths(if self.tool == Tool::Rect { width } else { px(1.) }));
@@ -294,6 +294,13 @@ impl Main {
                 let r = corners(d.points[0], *d.points.last().expect("one at least"));
                 if r[2] - r[0] > 10.0 && r[3] - r[1] > 10.0 {
                     self.ask_crop(d.page, r, window, cx);
+                }
+                return;
+            }
+            if matches!(d.tool, Tool::CropPicture | Tool::Link) {
+                let r = corners(d.points[0], *d.points.last().expect("one at least"));
+                if r[2] - r[0] > 4.0 && r[3] - r[1] > 4.0 {
+                    if d.tool == Tool::Link { self.ask_link(Some((d.page, r)), None, window, cx) } else { self.crop_held(d.page, r, cx) }
                 }
                 return;
             }

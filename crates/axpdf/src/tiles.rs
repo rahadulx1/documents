@@ -215,8 +215,4 @@ impl Tiles {
             }
         }
     }
-
-    pub fn bytes(&self) -> usize {
-        self.bytes
-    }
 }
