@@ -43,7 +43,13 @@ impl StampFont {
             StampFont::Courier | StampFont::CourierBold => 600.0,
             f => {
                 let t = if f == StampFont::Helvetica { &HELV } else { &HELV_BOLD };
-                if (32..127).contains(&c) { t[(c - 32) as usize] as f64 } else { 556.0 }
+                if (32..127).contains(&c) {
+                    t[(c - 32) as usize] as f64
+                } else {
+                    // AxPDF: quotes, dashes, bullets and accented letters by the font's own metrics.
+                    let s = if f == StampFont::Helvetica { hayro_font::StandardFont::Helvetica } else { hayro_font::StandardFont::HelveticaBold };
+                    s.win_ansi_width(c).map_or(556.0, f64::from)
+                }
             }
         }
     }

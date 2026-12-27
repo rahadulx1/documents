@@ -7,7 +7,7 @@ Everything known that is missing or works differently than you might expect.
 - Font, size and colour apply to a whole paragraph or line, not to some words of it.
 - Newly set text can't be stretched to both edges. Existing justified paragraphs stay justified when you type in them.
 - Text that grows makes room among other text, but a drawn frame around it doesn't grow.
-- Short lines under one another, such as a list, may be taken for one paragraph. Split them with *Split*.
+- Short lines under one another without bullets or numbers may be taken for one paragraph. Split them with *Split*. An item of one line stays on one line however much you type; press Enter where it should break.
 - Only shapes can be brought forward or back. Shapes inside a repeated part of the page can't be changed.
 - Some text can't be changed safely, for instance where fonts are damaged. AxPDF then says so and leaves the page alone.
 - Text is edited in languages written with Latin letters. Others are shown, searched and copied.

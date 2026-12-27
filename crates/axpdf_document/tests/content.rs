@@ -335,3 +335,42 @@ fn what_is_added_isnt_caught_in_an_open_state() {
         assert!(ink(&s) > 300, "{open}: {} pixels", ink(&s));
     }
 }
+
+/// Each item of a list is a paragraph of its own: typed in, it's set over its lines again as far
+/// from its mark as it was, and the items below move down with theirs.
+#[test]
+fn an_item_of_a_list_is_set_over_its_lines_again() {
+    let prose = "This is a paragraph of ordinary words that runs over several lines of the page so that there is something to measure the page's margins by, as any real letter or report would have in it somewhere above its lists.";
+    let items = ["The first thing to do is to gather everything that is needed for the work and to put it where it can be reached", "The second thing is to read the instructions all the way to their end before you begin with any of it at all", "The third thing is to begin"];
+    for marks in [["•"; 3], ["1.", "2.", "3."], ["a)", "b)", "c)"]] {
+        let mut s = Session::from_bytes(axpdf_document::ops::edit::blank_pdf(595.0, 842.0)).unwrap();
+        text(&mut s, [72.0, 72.0, 520.0, 150.0], prose);
+        text(&mut s, [72.0, 400.0, 520.0, 500.0], prose);
+        for (i, (mark, item)) in marks.iter().zip(items).enumerate() {
+            let y = 160.0 + 30.0 * i as f64;
+            text(&mut s, [90.0, y, 107.0, y + 20.0], mark);
+            text(&mut s, [108.0, y, 520.0, y + 100.0], item);
+        }
+        // Where the line that says `words` starts, its words after the mark, and how low it is.
+        let line = |s: &Session, words: &str| -> (f64, f64, f64) {
+            let t = s.document().text_page(0).unwrap();
+            t.lines.iter().find_map(|l| {
+                let c = &t.chars[l.chars.clone()];
+                let said: String = c.iter().map(|c| c.c).collect();
+                said.contains(words).then(|| {
+                    let at = c.iter().position(|c| c.c == 'T').unwrap();
+                    (c[0].quad.bbox().x0 as f64, c[at].quad.bbox().x0 as f64, c[at].quad.bbox().y0 as f64)
+                })
+            }).unwrap()
+        };
+        let (second, third) = (line(&s, "The second"), line(&s, "The third"));
+        let p = s.parts(0, &[]).unwrap().text.into_iter().find(|p| p.text.contains("The second")).unwrap();
+        assert!(p.text.starts_with(marks[1]) && p.text.ends_with("at all"), "{}", p.text);
+        let new = p.text.replace("instructions", "instructions, the notes that came with them and whatever else was put in the box by those who packed it,");
+        s.set_words(0, &p, &new).unwrap();
+        let (a, b) = (line(&s, "The second"), line(&s, "The third"));
+        assert!((a.0 - second.0).abs() < 0.05 && (a.1 - second.1).abs() < 0.05 && (a.2 - second.2).abs() < 0.05, "{marks:?} {second:?} {a:?}");
+        assert!((b.0 - third.0).abs() < 0.05 && (b.1 - third.1).abs() < 0.05 && b.2 - third.2 > 10.0, "{marks:?} {third:?} {b:?}");
+        assert_eq!(words(&s).matches("packed").count(), 1);
+    }
+}

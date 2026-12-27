@@ -17,7 +17,7 @@
 
 use super::chain::{self, Style};
 use super::content::{Operation, parse, parse_spans, splice};
-use super::redact::{FontInfo, font_info};
+use super::redact::{FontInfo, drawn_widths, font_info};
 use super::scripts::Setter;
 use super::stamp::{add_resource, new_stream, win_ansi_code};
 use super::{EditDoc, PageGeom};
@@ -390,6 +390,13 @@ fn written(d: &EditDoc, dict: &Dict) -> Written {
     Written { map, program, procs }
 }
 
+/// The font of a page's entry as the renderer draws it, when it's one of the document's files'.
+pub(crate) fn drawn_font<'a>(d: &'a EditDoc, cache: &FontCache<'a>, entry: &Obj) -> Option<hayro_font::Font<'a>> {
+    let r = entry.as_ref().filter(|r| (r.src as usize) < d.source_count())?;
+    let hd = d.source(r.src as usize).hayro_dict(r.num, r.gn)?;
+    cache.font(&hd, &resolver(), &cmaps())
+}
+
 pub(crate) fn resolver() -> hayro_font::FontResolverFn {
     Arc::new(|q: &FontQuery| match q {
         FontQuery::Standard(s) => s.try_get_font_data(),
@@ -489,7 +496,7 @@ pub(super) fn face_key(dict: &Dict) -> String {
 impl<'a> Face<'a> {
     pub(super) fn load(d: &'a EditDoc, cache: &FontCache<'a>, entry: &Obj) -> Face<'a> {
         let dict = d.resolve(entry).as_dict().cloned().unwrap_or_default();
-        let info = font_info(d, &dict);
+        let mut info = font_info(d, &dict);
         let name = base_name(&dict);
         let key = face_key(&dict);
         let mapped = match d.dget(&dict, b"ToUnicode") {
@@ -505,11 +512,10 @@ impl<'a> Face<'a> {
         let flags = d.dget(&fd, b"Flags").and_then(|x| x.as_f64()).unwrap_or(0.0) as i64;
         let bold_weight = d.dget(&fd, b"FontWeight").and_then(|x| x.as_f64()).is_some_and(|w| w >= 600.0);
         let italic_angle = d.dget(&fd, b"ItalicAngle").and_then(|x| x.as_f64()).is_some_and(|a| a.abs() > 0.5);
-        let font = entry
-            .as_ref()
-            .filter(|r| (r.src as usize) < d.source_count())
-            .and_then(|r| d.source(r.src as usize).hayro_dict(r.num, r.gn))
-            .and_then(|hd| cache.font(&hd, &resolver(), &cmaps()));
+        let font = drawn_font(d, cache, entry);
+        if let Some(drawn) = &font {
+            drawn_widths(d, &dict, drawn, &mut info);
+        }
         let type3 = dict.name(b"Subtype") == Some(b"Type3");
         let vertical = match d.dget(&dict, b"Encoding") {
             Some(Obj::Name(n)) => n.ends_with(b"-V"),
@@ -2138,6 +2144,20 @@ impl PageText {
     }
 }
 
+/// AxPDF: whether `t` is what an item of a list starts with: "•", "-", "3.", "2.1.", "(b)", "iv)".
+pub fn list_mark(t: &str) -> bool {
+    let mut c = t.chars();
+    if let (Some(c), None) = (c.next(), c.next()) {
+        // (A symbol font's bullet often has no meaning of its own: the private characters.)
+        return "•◦▪▫■□●○‣⁃∙·–—-*➢➤✓✔❖►▶☐☑".contains(c) || ('\u{E000}'..='\u{F8FF}').contains(&c);
+    }
+    let inner = t.strip_prefix('(').unwrap_or(t);
+    let Some(inner) = inner.strip_suffix(['.', ')']).filter(|i| !i.is_empty()) else { return false };
+    inner.split('.').all(|p| (1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+        || inner.len() == 1 && inner.bytes().all(|b| b.is_ascii_alphabetic())
+        || inner.len() <= 5 && inner.bytes().all(|b| b"ivxIVX".contains(&b))
+}
+
 /// [`blocks`] on a page already walked.
 fn check_blocks(page: &PageText, candidates: &[Vec<[f64; 4]>]) -> Vec<Block> {
     let PageText { w, extents, names, turned, .. } = page;
@@ -2145,6 +2165,8 @@ fn check_blocks(page: &PageText, candidates: &[Vec<[f64; 4]>]) -> Vec<Block> {
     let mut out = Vec::new();
     // Each block's lines' last characters.
     let mut tails: Vec<Vec<char>> = Vec::new();
+    // AxPDF: which start with a list's mark.
+    let mut items: Vec<bool> = Vec::new();
     for lines in candidates {
         let mut bl: Vec<BlockLine> = Vec::new();
         let mut why: Option<String> = turned.then(|| "The page is turned: its text is edited a line at a time.".into());
@@ -2234,6 +2256,11 @@ fn check_blocks(page: &PageText, candidates: &[Vec<[f64; 4]>]) -> Vec<Block> {
             }
             out
         };
+        let item = bl.first().is_some_and(|l| {
+            let w = words(l);
+            let mark: String = w.first().map_or(String::new(), |m| l.runs.iter().flat_map(|&i| page.w.shows[i].pieces.iter().map(|p| (p.x, p.ch.as_str()))).filter(|p| p.0 >= m.0 - 0.1 && p.0 < m.1).map(|p| p.1).collect());
+            w.len() > 1 && list_mark(mark.trim())
+        });
         if why.is_none() && bl.len() >= 2 {
             let widest = bl.iter().map(|l| l.right).fold(f64::MIN, f64::max);
             let space = 0.25 * size;
@@ -2263,7 +2290,7 @@ fn check_blocks(page: &PageText, candidates: &[Vec<[f64; 4]>]) -> Vec<Block> {
         let lasts: Vec<char> = bl.iter().map(|l| l.runs.iter().flat_map(|&i| w.shows[i].pieces.iter().map(|p| p.ch.as_str())).collect::<String>().trim_end().chars().last().unwrap_or(' ')).collect();
         let mut align = None;
         // A gap inside a line far wider than words have: columns or a table's cells.
-        if why.is_none() && bl.iter().any(|l| words(l).windows(2).any(|p| p[1].0 - p[0].1 > 2.5 * size)) {
+        if why.is_none() && bl.iter().enumerate().any(|(k, l)| words(l).windows(2).enumerate().any(|(n, p)| p[1].0 - p[0].1 > 2.5 * size && !(item && k == 0 && n == 0 && p[1].0 - p[0].1 < 4.0 * size))) {
             why = Some("Its lines have gaps wider than between words (columns or a table): edited a line at a time.".into());
         }
         if why.is_none() && bl.len() >= 3 {
@@ -2292,6 +2319,7 @@ fn check_blocks(page: &PageText, candidates: &[Vec<[f64; 4]>]) -> Vec<Block> {
             };
         }
         tails.push(lasts);
+        items.push(item);
         out.push(Block { lines: bl, align, leading, size, font, line_only: why });
     }
     // Two lines can't say how they're set by themselves (a justified paragraph's end and a
@@ -2322,7 +2350,11 @@ fn check_blocks(page: &PageText, candidates: &[Vec<[f64; 4]>]) -> Vec<Block> {
             || inner_ends.iter().filter(|&&(j, r)| j != k && (r - l0.right).abs() <= tol).count() >= 3;
         let widest = all_lines.iter().filter(|(l, _)| (l - l0.left).abs() <= tol).map(|(_, r)| *r).fold(f64::MIN, f64::max);
         let margins_here = edges.iter().any(|&(l, _, t)| (l0.left - l).abs() <= t);
-        if (l0.left - l1.left).abs() > tol {
+        // AxPDF: an item of a list says itself how it is set: its lines start together, or the first
+        // hangs out by its mark.
+        if items[k] && l1.left - l0.left >= -tol && l1.left - l0.left <= 4.0 * b.size {
+            b.align = Some(Align::Left);
+        } else if (l0.left - l1.left).abs() > tol {
             b.line_only = Some("Two lines starting apart: edited a line at a time.".into());
         } else if at_margin {
             b.align = Some(Align::Justified);

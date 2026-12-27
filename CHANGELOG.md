@@ -7,6 +7,8 @@
 - Closing a document gives its memory back to the system. On a Mac it stayed with AxPDF until the system ran short.
 - A page whose size is damaged was shown but printed blank.
 - *Join* says so when there is no paragraph above to join to.
+- Each item of a list is a paragraph of its own: it's set over its lines again as you type, and the items below move down with their bullets or numbers.
+- A word after quotes, dashes or bullets in some documents couldn't be redacted (AxPDF said so and changed nothing).
 
 ## [0.5.2] - 2026-12-28
 

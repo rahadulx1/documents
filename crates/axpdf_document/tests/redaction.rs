@@ -335,3 +335,21 @@ fn a_large_file_is_redacted_in_good_time() {
     let did = s.redact(&vec![(0, area)]).unwrap();
     println!("{} pages: {:?}, {did:?}", s.document().page_count(), from.elapsed());
 }
+
+/// A standard font may leave its letters' widths out: a word after quotes, dashes and bullets is
+/// where the page draws it, and only it goes.
+#[test]
+fn a_word_after_letters_without_widths_goes() {
+    let some = "/FirstChar 97/LastChar 122/Widths[556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500]";
+    for (font, before) in [("Helvetica/Encoding/WinAnsiEncoding", "\\223\\223\\223\\223\\223\\224\\224\\224\\224"), ("Helvetica-Bold/Encoding/WinAnsiEncoding", "\\226\\226\\226\\226\\227\\227\\227\\227"), ("Helvetica/Encoding/MacRomanEncoding", "\\245\\245\\245\\245\\245\\245\\245"), ("Times-Roman/Encoding/MacRomanEncoding", "\\245\\245\\322\\322\\323\\321\\321"), (&format!("Helvetica/Encoding/WinAnsiEncoding{some}"), "PPPP PPPP")] {
+        let mut m = made(&format!("BT /F1 12 Tf 72 700 Td ({before} public Zanzibar ending words) Tj ET"));
+        m.font = format!("<</Type/Font/Subtype/Type1/BaseFont/{font}>>");
+        let mut s = Session::from_bytes(m.bytes()).unwrap();
+        let t = s.document().text_page(0).unwrap();
+        let at = t.chars.iter().position(|c| c.c == 'Z').unwrap();
+        let (a, b) = (t.chars[at].quad.bbox(), t.chars[at + SECRET.len() - 1].quad.bbox());
+        s.redact(&vec![(0, vec![[a.x0 as f64 - 0.5, a.y0 as f64, b.x1 as f64 + 0.5, a.y1 as f64]])]).unwrap();
+        let left = s.document().text_page(0).unwrap().text();
+        assert!(!left.contains(SECRET) && left.contains("public") && left.contains("ending words"), "{font}: {left}");
+    }
+}

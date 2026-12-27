@@ -143,6 +143,12 @@ fn field_parts(d: &reader_ops::edit::EditDoc, page: usize) -> Vec<FieldPart> {
     all.iter().flat_map(|f| f.widgets.iter().enumerate().filter(|(_, w)| w.page == Some(page)).map(|(i, w)| FieldPart { field: f.clone(), widget: i, rect: w.rect })).collect()
 }
 
+/// Whether a line starts as an item of a list does: its mark, then a space.
+fn marked(line: &str) -> bool {
+    let line = line.trim();
+    line.split_whitespace().next().is_some_and(|first| first.len() < line.len() && text::list_mark(first))
+}
+
 impl Session {
     /// Page `page`'s parts. `manual`: paragraphs split or joined by hand.
     pub fn parts(&mut self, page: usize, manual: &[Manual]) -> Result<Parts> {
@@ -153,7 +159,22 @@ impl Session {
         }
         let pass = self.pass.clone().expect("just made");
         let found = text_blocks(&doc, page, &pass, &cancel).unwrap_or_default();
-        let found = found.iter().map(|b| (b.lines.iter().map(|l| [l.rect.x0, l.rect.y0, l.rect.x1, l.rect.y1].map(f64::from)).collect(), b.line_only().map(str::to_string))).collect();
+        let words = doc.text_page(page).ok();
+        let found: Vec<(Vec<[f64; 4]>, Option<String>)> = found.iter().flat_map(|b| {
+            let starts = |l: &reader_export::Source| words.as_ref().and_then(|w| w.chars.get(l.chars.clone())).is_some_and(|c| marked(&c.iter().map(|c| c.c).collect::<String>()));
+            // Each item of a list is a paragraph, its number or bullet with it.
+            let list = b.kind == reader_export::TextKind::List || b.lines.first().is_some_and(starts) && b.lines.iter().filter(|l| starts(l)).count() > 1;
+            let mut items: Vec<(Vec<[f64; 4]>, Option<String>)> = vec![];
+            for l in &b.lines {
+                let r = [l.rect.x0, l.rect.y0, l.rect.x1, l.rect.y1].map(f64::from);
+                let first = list && starts(l);
+                match items.last_mut() {
+                    Some(i) if !first => i.0.push(r),
+                    _ => items.push((vec![r], if first { None } else { b.line_only().map(str::to_string) })),
+                }
+            }
+            items
+        }).collect();
         let d = self.editor()?;
         let runs = text::runs(d, page).unwrap_or_default();
         let mut parts = Parts {

@@ -223,6 +223,21 @@ pub(crate) fn font_info(d: &EditDoc, font: &Dict) -> FontInfo {
     f
 }
 
+/// AxPDF: the widths `font` leaves out of a one-byte font, as the renderer draws them (`drawn`): by
+/// its encoding and its own or the standard font's metrics. Guessed, they put the text after such a
+/// letter where it isn't, and an area over it missed.
+pub(crate) fn drawn_widths(d: &EditDoc, font: &Dict, drawn: &hayro_font::Font, f: &mut FontInfo) {
+    if f.two_byte || !matches!(font.name(b"Subtype"), Some(b"Type1" | b"MMType1" | b"TrueType")) {
+        return;
+    }
+    let given = matches!(d.dget(font, b"Widths"), Some(Obj::Array(_)));
+    for c in 0..=255u32 {
+        if !given || !f.widths.contains_key(&c) {
+            f.widths.insert(c, drawn.code_advance(c).x);
+        }
+    }
+}
+
 /// A Type 3 font's glyphs: little content streams, drawn through the font matrix.
 struct Type3 {
     matrix: Affine,
@@ -1644,7 +1659,13 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
                 let fname = gs.font.clone().unwrap_or_default();
                 let key = (fname.clone(), font_scope);
                 if !cx.fonts.contains_key(&key) {
-                    let fi = d.dget(&font_dict, &fname).and_then(|f| f.as_dict().cloned()).map(|f| font_info(d, &f)).unwrap_or(FontInfo { two_byte: false, widths: HashMap::new(), default: 500.0, scale: 0.001, ascent: 0.8, descent: -0.2, known: false });
+                    let fi = d.dget(&font_dict, &fname).and_then(|f| f.as_dict().cloned()).map(|f| {
+                        let mut fi = font_info(d, &f);
+                        if let Some(drawn) = font_dict.get(&fname).and_then(|e| super::text::drawn_font(d, &hayro_font::FontCache::new(), e)) {
+                            drawn_widths(d, &f, &drawn, &mut fi);
+                        }
+                        fi
+                    }).unwrap_or(FontInfo { two_byte: false, widths: HashMap::new(), default: 500.0, scale: 0.001, ascent: 0.8, descent: -0.2, known: false });
                     cx.fonts.insert(key.clone(), fi);
                 }
                 if !cx.type3.contains_key(&key) {

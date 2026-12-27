@@ -78,6 +78,9 @@ struct Seg {
     /// its last glyph, when that's punctuation (TeX's microtype hangs it out into the margin).
     text: String,
     hang: f64,
+    /// AxPDF: how wide the space after it is whatever its line's are: a list's mark is as far from
+    /// its item's words as it was. In `width` already.
+    fixed: Option<f64>,
 }
 
 /// A word as an old line drew it: its glyphs (each with its style), its advance (text space, its
@@ -1109,16 +1112,25 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
         let space_style = if spaces > 0 { by[space_at] } else { last_style };
         let bytes = (from..space_at).filter(|&i| text.is_char_boundary(i) && !text[i..].starts_with(SOFT)).collect();
         let soft = soft.then(|| space_at - SOFT.len_utf8());
-        segs.push(Seg { glyphs, width, count, hyphen, spaces, space_style, space_at, hard_break, end: at, bytes, soft, text: drawn, hang });
+        segs.push(Seg { glyphs, width, count, hyphen, spaces, space_style, space_at, hard_break, end: at, bytes, soft, text: drawn, hang, fixed: None });
         from = at;
     }
     // A trailing explicit newline starts an empty line below (so preview shows the caret there).
     if text.ends_with('\n') {
         let style = by.last().copied().unwrap_or(0);
-        segs.push(Seg { glyphs: Vec::new(), width: 0.0, count: 0, hyphen: None, spaces: 0, space_style: style, space_at: text.len(), hard_break: false, end: text.len(), bytes: Vec::new(), soft: None, text: String::new(), hang: 0.0 });
+        segs.push(Seg { glyphs: Vec::new(), width: 0.0, count: 0, hyphen: None, spaces: 0, space_style: style, space_at: text.len(), hard_break: false, end: text.len(), bytes: Vec::new(), soft: None, text: String::new(), hang: 0.0, fixed: None });
     }
     if !impossible.is_empty() {
         return Err(unsettable(&mut impossible));
+    }
+    if let Some(m) = segs.first_mut()
+        && m.spaces > 0
+        && super::list_mark(&m.text)
+        && old[0].text.split(' ').next() == Some(m.text.as_str())
+        && let Some(&gap) = p.gaps[0].first()
+    {
+        m.width += gap;
+        m.fixed = Some(gap);
     }
     // Spacing: the natural word space (the font's space glyph, else the last line's own when
     // it ends short of the margin, else the tightest line's), and the least and most the block's
@@ -1199,7 +1211,7 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
     // it has, and whether it fits `width` with its spaces `space` wide.
     let glyphs_in = |r: &Range<usize>| -> usize { segs[r.clone()].iter().map(|s| s.count).sum::<usize>() + segs[r.end - 1].hyphen.as_ref().map_or(0, |h| h.0.len()) };
     let content = |r: &Range<usize>, tc: f64| -> f64 { segs[r.clone()].iter().map(|s| s.width).sum::<f64>() + segs[r.end - 1].hyphen.as_ref().map_or(0.0, |h| h.1) + tc * th * glyphs_in(r) as f64 };
-    let gaps = |r: &Range<usize>| -> usize { segs[r.start..r.end - 1].iter().map(|s| s.spaces.min(1)).sum() };
+    let gaps = |r: &Range<usize>| -> usize { segs[r.start..r.end - 1].iter().filter(|s| s.fixed.is_none()).map(|s| s.spaces.min(1)).sum() };
     // (A line broken at a soft hyphen hangs the hyphen drawn there.)
     let hang = |s: &Seg| s.hyphen.as_ref().map_or(s.hang, |h| 0.7 * h.1);
     let fits_at = |r: &Range<usize>, tc: f64, space: f64, width: f64| content(r, tc) + gaps(r) as f64 * space <= width + tol / scale_of(0) + hang(&segs[r.end - 1]);
@@ -1339,6 +1351,7 @@ fn lay(p: &Prep, d: &EditDoc, faces: &[Face], sources: &mut [Sources], text: &st
                     }
                 } else if seg.spaces > 0 {
                     let st = seg.space_style;
+                    let space = &seg.fixed.unwrap_or(*space);
                     match &space_codes[st] {
                         Some(code) => {
                             pieces.push((st, Set::Own, Piece { ch: " ".into(), kind: Kind::Code(code.clone()), pre: 0.0, x: 0.0, kept_font: None }));
