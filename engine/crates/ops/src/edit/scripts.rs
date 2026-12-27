@@ -353,13 +353,17 @@ impl<'a> Setter<'a> {
                     let (face, used) = (&self.faces.list[f], &mut self.used[f]);
                     let k = 1000.0 / face.upem;
                     let metrics = face.font().map(|font| font.glyph_metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default()));
+                    // AxPDF: each glyph's own letters. A cluster's were all its first glyph's, which in
+                    // Bangla is often a vowel sign drawn before its consonant, and used with others.
+                    let own = own_text(face, &glyphs);
                     let glyphs: Vec<Glyph> = glyphs
                         .into_iter()
-                        .map(|g| {
+                        .zip(own)
+                        .map(|(g, own)| {
                             let new = used.remap.remap(g.gid);
                             used.widths.entry(new).or_insert_with(|| metrics.as_ref().and_then(|m| m.advance_width(skrifa::GlyphId::new(g.gid as u32))).unwrap_or(g.adv as f32) as f64 * k);
-                            if !g.text.is_empty() {
-                                used.text.entry(new).or_insert_with(|| g.text.clone());
+                            if !own.is_empty() {
+                                used.text.entry(new).or_insert(own);
                             }
                             width += g.adv * k;
                             Glyph { gid: new, adv: g.adv * k, dx: g.dx * k, dy: g.dy * k, text: g.text }
@@ -425,18 +429,16 @@ impl<'a> Setter<'a> {
                 Run::Set(f, glyphs) if self.faces.list[*f].type3 => {
                     // A Type 3 font a 255 glyphs: a run switches font where its glyphs do.
                     in_base = false;
-                    for (k, part) in glyphs.chunk_by(|a, b| chunk(a.gid) == chunk(b.gid)).enumerate() {
-                        if k > 0 {
-                            s.push(' ');
-                        }
-                        let _ = write!(s, "/{}c{} {size:.2} Tf ", name(*f), chunk(part[0].gid));
-                        s.push_str(&glyph_ops(part, &self.used[*f].widths, size, true));
-                    }
+                    let parts: Vec<String> = spelled(glyphs, &self.used[*f].text, |glyphs| {
+                        let fonts = glyphs.chunk_by(|a, b| chunk(a.gid) == chunk(b.gid));
+                        fonts.map(|part| format!("/{}c{} {size:.2} Tf {}", name(*f), chunk(part[0].gid), glyph_ops(part, &self.used[*f].widths, size, true))).collect::<Vec<_>>().join(" ")
+                    });
+                    s.push_str(&parts.join(" "));
                 }
                 Run::Set(f, glyphs) => {
                     let _ = write!(s, "/{} {size:.2} Tf ", name(*f));
                     in_base = false;
-                    s.push_str(&glyph_ops(glyphs, &self.used[*f].widths, size, false));
+                    s.push_str(&spelled(glyphs, &self.used[*f].text, |g| glyph_ops(g, &self.used[*f].widths, size, false)).join(" "));
                 }
             }
         }
@@ -502,6 +504,58 @@ impl<'a> Setter<'a> {
     }
 }
 
+/// AxPDF: the letters each of `glyphs` stands for by itself: in a cluster of several, the letter the
+/// font has it for, and what is left over for the first of the others.
+fn own_text(face: &Face, glyphs: &[Glyph]) -> Vec<String> {
+    let font = face.font();
+    let cmap = font.as_ref().map(|f| f.charmap());
+    let mut out = Vec::with_capacity(glyphs.len());
+    for cluster in clusters(glyphs) {
+        if cluster.len() == 1 {
+            out.push(cluster[0].text.clone());
+            continue;
+        }
+        let mut left: Vec<char> = cluster[0].text.chars().collect();
+        let mut own: Vec<String> = cluster
+            .iter()
+            .map(|g| {
+                let at = left.iter().position(|&c| cmap.as_ref().and_then(|m| m.map(c)).is_some_and(|x| x.to_u32() == g.gid as u32));
+                at.map(|i| left.remove(i).to_string()).unwrap_or_default()
+            })
+            .collect();
+        if let Some(rest) = own.iter_mut().find(|t| t.is_empty()) {
+            *rest = left.iter().collect();
+        }
+        out.append(&mut own);
+    }
+    out
+}
+
+/// `glyphs` by cluster: each starts with the glyph that has its text.
+fn clusters(glyphs: &[Glyph]) -> impl Iterator<Item = &[Glyph]> {
+    glyphs.chunk_by(|_, b| b.text.is_empty())
+}
+
+/// AxPDF: `ops` of the glyphs, a cluster whose text its glyphs' own (`text`) don't give marked with
+/// it (`/ActualText`), so it reads back, is found and copied as it was typed.
+fn spelled(glyphs: &[Glyph], text: &BTreeMap<u16, String>, ops: impl Fn(&[Glyph]) -> String) -> Vec<String> {
+    let plain = |c: &[Glyph]| c.len() == 1 && (c[0].text.is_empty() || text.get(&c[0].gid) == Some(&c[0].text));
+    let all: Vec<&[Glyph]> = clusters(glyphs).collect();
+    let (mut out, mut at) = (Vec::new(), 0);
+    for group in all.chunk_by(|a, b| plain(a) && plain(b)) {
+        let n = group.iter().map(|c| c.len()).sum::<usize>();
+        let drawn = ops(&glyphs[at..at + n]);
+        at += n;
+        out.push(if plain(group[0]) {
+            drawn
+        } else {
+            let u: String = group[0][0].text.encode_utf16().map(|x| format!("{x:04X}")).collect();
+            format!("/Span <</ActualText <FEFF{u}>>> BDC {drawn} EMC")
+        });
+    }
+    out
+}
+
 /// A fallback face's resource name.
 fn name(i: usize) -> String {
     format!("RdrU{i}")
@@ -533,8 +587,12 @@ fn glyph_ops(glyphs: &[Glyph], widths: &BTreeMap<u16, f64>, size: f64, one_byte:
     for g in glyphs {
         let w = widths.get(&g.gid).copied().unwrap_or(g.adv);
         if g.dy != 0.0 {
+            // AxPDF: closed first; left open, all text after a raised mark was lost.
+            if hex {
+                arr.push('>');
+                hex = false;
+            }
             flush(&mut out, &mut arr);
-            hex = false;
         }
         kern += g.dx;
         if kern.abs() > 0.005 {

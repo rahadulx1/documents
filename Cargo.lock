@@ -1749,6 +1749,7 @@ dependencies = [
  "regex",
  "roxmltree",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -5933,6 +5934,7 @@ dependencies = [
  "subsetter",
  "unicode-bidi",
  "unicode-linebreak",
+ "unicode-normalization",
  "ureq",
  "usvg 0.50.0",
  "windows-sys 0.61.2",

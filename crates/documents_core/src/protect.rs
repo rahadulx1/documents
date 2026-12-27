@@ -1,6 +1,7 @@
 //! Keeping things private and proving them: redaction, finding private details, hidden data,
 //! passwords and signatures.
 
+use unicode_normalization::UnicodeNormalization;
 use crate::Session;
 use reader_core::{Error, ErrorKind, Rect, Result};
 use reader_ops::edit::certificate::{self, Placement, TimestampServer, Trust};
@@ -93,6 +94,10 @@ impl Private {
     }
 }
 
+fn unseen(c: &char) -> bool {
+    matches!(c, '\u{AD}' | '\u{200B}'..='\u{200D}' | '\u{FEFF}')
+}
+
 /// The places on `page` of `doc` that hold any of `kinds`, or `words` whatever their case.
 /// `None` for a page without any text, such as a scan: nothing can be found on it.
 pub fn find_private(doc: &reader_core::Document, page: usize, kinds: &[Private], words: &str) -> Result<Option<Vec<[f64; 4]>>> {
@@ -101,13 +106,16 @@ pub fn find_private(doc: &reader_core::Document, page: usize, kinds: &[Private],
     let mut text = String::new();
     let mut at = vec![];
     for (i, c) in t.chars.iter().enumerate() {
-        let c = if c.c.is_whitespace() { ' ' } else { c.c };
-        at.resize(text.len() + c.len_utf8(), i);
-        text.push(c);
+        // Taken apart, and without joiners: the same word can be stored either way.
+        for c in (if c.c.is_whitespace() { ' ' } else { c.c }).nfd().filter(|c| !unseen(c)) {
+            at.resize(text.len() + c.len_utf8(), i);
+            text.push(c);
+        }
     }
     if text.trim().is_empty() {
         return Ok(None);
     }
+    let words: String = words.nfd().filter(|c| !unseen(c)).collect();
     let words = words.split_whitespace().map(regex::escape).collect::<Vec<_>>().join(r"\s+");
     let words = (!words.is_empty()).then(|| Regex::new(&format!("(?i){words}"))).transpose().map_err(|_| no("those words are too long to look for"))?;
     let mut out: Vec<[f64; 4]> = vec![];
@@ -116,6 +124,38 @@ pub fn find_private(doc: &reader_core::Document, page: usize, kinds: &[Private],
         out.extend(lines_of(t.chars[first..=last].iter().filter(|c| !c.c.is_whitespace()).map(|c| c.quad.bbox())));
     }
     Ok(Some(out))
+}
+
+/// `areas` with the whole of each joined letter they mark a part of, in the scripts of India and
+/// Bangladesh: it is drawn as one, so it goes as one.
+fn whole_letters(doc: &reader_core::Document, areas: &Areas) -> Result<Areas> {
+    let mut out = areas.clone();
+    for (page, rects) in &mut out {
+        let t = doc.text_page(*page)?;
+        let of = |c: char| ('\u{0900}'..'\u{0D80}').contains(&c);
+        // On from the letter before: a sign on it, or joined to it.
+        let on = |a: char, b: char| of(a) && of(b) && (!b.is_alphabetic() && !b.is_numeric() && !matches!(b, '\u{0964}' | '\u{0965}') || is_sign(b) || is_virama(a));
+        let mut more = vec![];
+        for letter in t.chars.chunk_by(|a, b| on(a.c, b.c)).filter(|l| l.len() > 1) {
+            let boxes: Vec<Rect> = letter.iter().map(|c| c.quad.bbox()).collect();
+            let all = boxes.iter().skip(1).fold(boxes[0], |a, b| Rect { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) });
+            let [x0, y0, x1, y1] = [all.x0, all.y0, all.x1, all.y1].map(f64::from);
+            let marked = |r: &&[f64; 4]| boxes.iter().any(|b| { let m = b.center(); (r[0]..=r[2]).contains(&f64::from(m.x)) && (r[1]..=r[3]).contains(&f64::from(m.y)) });
+            for r in rects.iter().filter(marked) {
+                if x0 < r[0] || x1 > r[2] {
+                    more.push([x0, y0.max(r[1]), x1, y1.min(r[3])]);
+                }
+            }
+        }
+        rects.extend(more);
+    }
+    Ok(out)
+}
+fn is_virama(c: char) -> bool {
+    matches!(c as u32, 0x094D | 0x09CD | 0x0A4D | 0x0ACD | 0x0B4D | 0x0BCD | 0x0C4D | 0x0CCD | 0x0D4D)
+}
+fn is_sign(c: char) -> bool {
+    unicode_normalization::char::is_combining_mark(c)
 }
 
 /// One box for each line of these letters.
@@ -312,6 +352,7 @@ impl Session {
         if areas.iter().all(|a| a.1.is_empty()) {
             return Err(no("nothing is marked"));
         }
+        let areas = &whole_letters(self.document(), areas)?;
         let terms = redact::text_under(self.document(), areas)?;
         let images = redact::images_under(self.editor()?, areas)?;
         let refs: Vec<Ref> = { let all = self.editor()?.pages(); areas.iter().filter_map(|a| all.get(a.0).copied()).collect() };

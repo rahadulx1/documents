@@ -40,6 +40,8 @@ pub struct TextPart {
     pub rect: [f64; 4],
     pub text: String,
     pub look: Look,
+    /// Written in letters that take shape together, as Bangla does: a change sets all of it anew.
+    pub shaped: bool,
     /// Why its words can't be changed, or it can't be moved, if so.
     pub fixed: Option<String>,
     pub stuck: Option<String>,
@@ -149,6 +151,37 @@ fn marked(line: &str) -> bool {
     line.split_whitespace().next().is_some_and(|first| first.len() < line.len() && text::list_mark(first))
 }
 
+/// Whether `c` is of a script whose letters take shape together, and which is set anew as a whole:
+/// those of India and Bangladesh.
+fn joins(c: char) -> bool {
+    ('\u{0900}'..'\u{0D80}').contains(&c) && !matches!(c, '\u{0964}' | '\u{0965}')
+}
+
+/// How `lines` stand to one another.
+fn aligned(lines: &[[f64; 4]], size: f64) -> Set {
+    let even = |f: &dyn Fn(&[f64; 4]) -> f64| {
+        let (a, b) = lines.iter().map(f).fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        b - a < 0.3 * size
+    };
+    if lines.len() < 2 || even(&|l| l[0]) { Set::Left } else if even(&|l| l[2]) { Set::Right } else if even(&|l| l[0] + l[2]) { Set::Center } else { Set::Left }
+}
+
+/// What a paragraph's lines (what each says in `said`) say as one text: a line ends by itself where
+/// the next one's first word would still have fitted, before `right`.
+fn flowed(lines: &[[f64; 4]], said: &[String], right: f64) -> String {
+    let mut out = String::new();
+    for (i, t) in said.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
+        if let (false, Some(before)) = (out.is_empty(), i.checked_sub(1)) {
+            let first = t.split_whitespace().next().unwrap_or_default().chars().count() as f64;
+            let each = (lines[i][2] - lines[i][0]) / t.chars().count().max(1) as f64;
+            let ended = lines[before][2] + (first + 2.0) * each < right;
+            out.push_str(if ended { "\n" } else if out.ends_with('-') { "" } else { " " });
+        }
+        out.push_str(t);
+    }
+    out
+}
+
 impl Session {
     /// Page `page`'s parts. `manual`: paragraphs split or joined by hand.
     pub fn parts(&mut self, page: usize, manual: &[Manual]) -> Result<Parts> {
@@ -175,6 +208,11 @@ impl Session {
             }
             items
         }).collect();
+        // What each line says, as it's spelled.
+        let said: Vec<Vec<String>> = found.iter().map(|(lines, _)| lines.iter().map(|l| words.as_ref().map(|w| {
+            let on = |c: &&reader_core::text::TextChar| { let b = c.quad.bbox(); let (x, y) = (f64::from(b.x0 + b.x1) / 2.0, f64::from(b.y0 + b.y1) / 2.0); x > l[0] - 0.5 && x < l[2] + 0.5 && y > l[1] && y < l[3] };
+            w.chars.iter().filter(on).map(|c| c.c).collect::<String>().trim().to_string()
+        }).unwrap_or_default()).collect()).collect();
         let d = self.editor()?;
         let runs = text::runs(d, page).unwrap_or_default();
         let mut parts = Parts {
@@ -192,6 +230,22 @@ impl Session {
             }
         };
         let mut taken = vec![false; runs.len()];
+        let (shaped, found): (Vec<_>, Vec<_>) = found.into_iter().zip(said).partition(|(_, said)| said.iter().any(|l| l.chars().any(joins)));
+        for ((lines, _), said) in shaped {
+            let on = |r: &text::Run| { let [x, y] = center(&r.rect); lines.iter().position(|l| (l[0] - 1.0..=l[2] + 1.0).contains(&x) && (l[1]..=l[3]).contains(&y)) };
+            let own: Vec<usize> = runs.iter().filter(|r| !taken[r.index] && r.visible && on(r).is_some()).map(|r| r.index).collect();
+            let Some(first) = own.iter().map(|i| &runs[*i]).find(|r| r.text.chars().any(joins)).or(own.first().map(|i| &runs[*i])) else { continue };
+            own.iter().for_each(|i| taken[*i] = true);
+            let mut bases: Vec<f64> = own.iter().map(|i| runs[*i].baseline).collect();
+            bases.sort_by(f64::total_cmp);
+            bases.dedup_by(|a, b| (*a - *b).abs() < 0.4 * first.size);
+            let steps = bases.len().saturating_sub(1);
+            let leading = if steps > 0 { ((bases[steps] - bases[0]) / steps as f64 / first.size.max(0.1)).clamp(0.8, 5.0) } else { 1.4 };
+            let rect = lines.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |r, l| [r[0].min(l[0]), r[1].min(l[1]), r[2].max(l[2]), r[3].max(l[3])]);
+            let look = Look { align: aligned(&lines, first.size), leading, ..look(first) };
+            parts.text.push(TextPart { target: TextTarget::Block(lines.clone()), runs: own, rect, text: flowed(&lines, &said, rect[2]), look, shaped: true, fixed: None, stuck: None });
+        }
+        let found = found.into_iter().map(|f| f.0).collect();
         let blocks = text::page_blocks(d, page, found, manual).unwrap_or_default();
         if blocks.iter().any(|b| b.why.is_none()) {
             let all = PageText::new(d, page)?;
@@ -202,11 +256,11 @@ impl Session {
                 let Some(first) = own.first().and_then(|i| runs.get(*i)) else { continue };
                 own.iter().for_each(|i| if let Some(t) = taken.get_mut(*i) { *t = true });
                 let look = Look { align: set.align.unwrap_or(Set::Left), leading: (set.leading / b.size.max(0.1)).clamp(0.8, 5.0), size: b.size, ..look(first) };
-                parts.text.push(TextPart { target: TextTarget::Block(b.lines), runs: own, rect: b.rect, text: words, look, fixed: None, stuck: b.move_why });
+                parts.text.push(TextPart { target: TextTarget::Block(b.lines), runs: own, rect: b.rect, text: words, look, shaped: false, fixed: None, stuck: b.move_why });
             }
         }
         for r in runs.iter().filter(|r| !taken[r.index] && r.visible && !r.text.trim().is_empty()) {
-            parts.text.push(TextPart { target: TextTarget::Run(r.index), runs: vec![r.index], rect: r.rect, text: r.text.clone(), look: look(r), fixed: r.blocked.clone(), stuck: None });
+            parts.text.push(TextPart { target: TextTarget::Run(r.index), runs: vec![r.index], rect: r.rect, text: r.text.clone(), look: look(r), shaped: false, fixed: r.blocked.clone(), stuck: None });
         }
         Ok(parts)
     }
@@ -216,6 +270,9 @@ impl Session {
     pub fn set_words(&mut self, page: usize, part: &TextPart, words: &str) -> Result<Option<String>> {
         if words.trim().is_empty() {
             return self.apply(Op::DeleteText { page, target: part.target.clone() }).map(|_| None);
+        }
+        if part.shaped {
+            return self.set_shaped(page, part, words, &part.look, [part.rect[0], part.rect[2]], 0.0);
         }
         let mut crowded = false;
         let done = match &part.target {
@@ -255,6 +312,108 @@ impl Session {
             return Ok(Some("There wasn't room for all of this text, so it runs over what's below it.".into()));
         }
         Ok(if let OpResult::Text(s) = done { borrowed(&s) } else { None })
+    }
+
+    /// Set `part` anew as `words`, between `x`, its first line on the baseline it has. Text below makes
+    /// room.
+    fn set_shaped(&mut self, page: usize, part: &TextPart, words: &str, look: &Look, x: [f64; 2], spacing: f64) -> Result<Option<String>> {
+        let size = self.document().page_size(page)?;
+        let (width, height) = (f64::from(size.w), f64::from(size.h));
+        let mut told = None;
+        self.as_one(|s| {
+            let marks = s.marks_on(page, &part.text, part.rect)?;
+            let all = text::runs(s.editor()?, page)?;
+            let own: Vec<&text::Run> = part.runs.iter().filter_map(|i| all.get(*i)).collect();
+            let (Some(first), Some(last)) = (own.iter().map(|r| r.baseline).min_by(f64::total_cmp), own.iter().map(|r| r.baseline).max_by(f64::total_cmp)) else { return Err(no("the text isn't there any more")) };
+            // Several looks in one paragraph become the first.
+            let plain = |r: &&text::Run| !r.text.trim().is_empty();
+            let mixed = own.iter().filter(|r| plain(r)).any(|r| (r.size - part.look.size).abs() > 0.1 * part.look.size || r.color.iter().zip(part.look.color).any(|(a, b)| (f64::from(*a) - b).abs() > 0.02));
+            s.apply(Op::DeleteText { page, target: part.target.clone() })?;
+            let left = text::runs(s.editor()?, page)?;
+            if left.iter().any(|r| r.visible && part.runs.iter().any(|i| all[*i].text == r.text && all[*i].rect == r.rect && !r.text.trim().is_empty())) {
+                return Err(no("some of its letters are drawn together with other text"));
+            }
+            let (font, _) = face(&look.family, look.bold, look.italic);
+            let top = first - fonts::vertical_metrics(&font, look.size).0;
+            let [mut l, mut r] = x;
+            // One line grows as far as the page goes, to the side it isn't held by.
+            if matches!(&part.target, TextTarget::Block(lines) if lines.len() == 1) {
+                let edge = 0.04 * width;
+                match look.align {
+                    Set::Center => { let room = ((l + r) / 2.0 - edge).min(width - edge - (l + r) / 2.0).max((r - l) / 2.0); (l, r) = ((l + r) / 2.0 - room, (l + r) / 2.0 + room) }
+                    Set::Right => l = l.min(edge),
+                    _ => r = r.max(width - edge),
+                }
+            } else {
+                // Letters are measured a hair wider or narrower than they were.
+                r += 0.5;
+            }
+            told = s.add_words(page, [l, top, r, top], words, look, spacing)?.filter(|_| !look.family.is_empty());
+            let now = text::runs(s.editor()?, page)?;
+            let end = now.iter().skip(left.len()).map(|r| r.baseline).fold(first, f64::max);
+            let by = end - last;
+            if by > 0.5 {
+                // Text is moved by where it is: these words mustn't be there yet.
+                let ed = s.editor()?;
+                ed.undo_many(1)?;
+                ed.forget_redo();
+                s.refresh()?;
+                if !s.make_room(page, part.rect, by, height)? {
+                    told = told.take().or(Some("There wasn't room for all of this text, so it runs over what's below it.".into()));
+                }
+                s.add_words(page, [l, top, r, top], words, look, spacing)?;
+            }
+            if mixed && told.is_none() {
+                told = Some("This text had several colours or sizes. All of it now has the first.".into());
+            }
+            s.keep_marks(page, marks, words)
+        })?;
+        Ok(told)
+    }
+
+    /// Move the text below `rect`, in its column, down `by`: as much of it as has to go.
+    /// Whether there was room.
+    fn make_room(&mut self, page: usize, rect: [f64; 4], by: f64, height: f64) -> Result<bool> {
+        let d = self.editor()?;
+        let across = |r: &[f64; 4]| r[0] < rect[2] && r[2] > rect[0] && r[3] > rect[3];
+        // Whole lines, with their spaces, however far they reach beside the paragraph.
+        let mut runs: Vec<_> = text::runs(d, page)?.into_iter().filter(|r| r.visible && r.baseline > rect[3]).collect();
+        runs.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+        let mut lines: Vec<([f64; 4], f64)> = vec![];
+        for r in runs {
+            match lines.iter_mut().find(|(l, base)| (r.baseline - base).abs() < 0.3 * r.size && r.rect[0] - l[2] < 1.5 * r.size) {
+                Some((l, _)) => *l = [l[0], l[1].min(r.rect[1]), l[2].max(r.rect[2]), l[3].max(r.rect[3])],
+                None => lines.push((r.rect, r.baseline)),
+            }
+        }
+        let mut below: Vec<[f64; 4]> = lines.into_iter().map(|l| l.0).filter(across).collect();
+        below.sort_by(|a, b| a[1].total_cmp(&b[1]));
+        let (mut go, mut end) = (vec![], rect[3]);
+        for r in below {
+            // A paragraph's gap is kept.
+            if r[1] - end > by + 0.8 * (r[3] - r[1]) {
+                break;
+            }
+            end = end.max(r[3]);
+            go.push(r);
+        }
+        let drawn = page_images::list(d, page)?.into_iter().map(|i| i.rect).chain(page_shapes::list(d, page)?.into_iter().map(|s| s.rect));
+        // What isn't text stays, and text isn't put over it or taken out of its frame.
+        let held = drawn.into_iter().any(|r| across(&r) && r[1] < end + by);
+        if held || end + by > height - 0.02 * height {
+            return Ok(false);
+        }
+        Ok(go.is_empty() || self.apply(Op::MoveText { page, target: TextTarget::Block(go), delta: [0.0, by] }).is_ok())
+    }
+
+    /// Set a paragraph between `x`: its lines break anew.
+    pub fn widen(&mut self, page: usize, part: &TextPart, x: [f64; 2]) -> Result<Option<String>> {
+        if part.shaped {
+            // Of one line too: it wraps where it's made narrower.
+            return self.set_shaped(page, part, &part.text, &part.look, x, 0.0);
+        }
+        let TextTarget::Block(lines) = &part.target else { return Ok(None) };
+        self.apply(Op::ReflowText { page, lines: lines.clone(), x, grow: Grow::Push }).map(|_| None)
     }
 
     /// The runs that go on with run `index`'s line, a word space or less apart, in order.
@@ -331,6 +490,9 @@ impl Session {
         };
         let (font, own) = if faced { let (f, own) = face(&look.family, look.bold, look.italic); (Some(f), own) } else { (None, true) };
         let missing = (!own).then(|| format!("{} isn't on this computer, so the closest font was used.", look.family));
+        if part.shaped {
+            return Ok(self.set_shaped(page, part, &part.text, &look, [part.rect[0], part.rect[2]], how.spacing.unwrap_or(0.0))?.or(missing));
+        }
         if !set {
             let mut told = None;
             let done = self.as_one(|s| {
@@ -479,12 +641,86 @@ impl Session {
 
     /// Replace matches with other words: how many were, and why others weren't.
     pub fn replace(&mut self, hits: &[Match], with: &str) -> Result<(usize, Vec<String>)> {
-        let doc = self.document().clone();
-        let r = replace::replace(self.editor()?, &doc, hits, with, &CancelToken::new());
-        // Shown whatever happened: some may have been replaced before it went wrong.
-        self.show()?;
-        let r = r?;
-        Ok((r.replaced, r.refused.into_iter().map(|f| f.reason).collect()))
+        let mut pages: Vec<usize> = hits.iter().map(|h| h.page).collect();
+        pages.dedup();
+        let (mut rest, mut n, mut why) = (hits.to_vec(), 0, vec![]);
+        self.as_one(|s| {
+            for page in pages {
+                s.replace_shaped(page, &mut rest, with, &mut n, &mut why)?;
+            }
+            if rest.is_empty() {
+                return Ok(());
+            }
+            let doc = s.document().clone();
+            let r = replace::replace(s.editor()?, &doc, &rest, with, &CancelToken::new());
+            // Shown whatever happened: some may have been replaced before it went wrong.
+            s.show()?;
+            let r = r?;
+            n += r.replaced;
+            why.extend(r.refused.into_iter().map(|f| f.reason));
+            Ok(())
+        })?;
+        Ok((n, why))
+    }
+
+    /// Replace those of `hits` that are in paragraphs of `page` set as a whole, and take them out of
+    /// `hits`; the page's others are told where they are now.
+    fn replace_shaped(&mut self, page: usize, hits: &mut Vec<Match>, with: &str, n: &mut usize, why: &mut Vec<String>) -> Result<()> {
+        let t = self.document().text_page(page)?;
+        let mut parts: Vec<TextPart> = self.parts(page, &[])?.text.into_iter().filter(|p| p.shaped).collect();
+        if parts.is_empty() {
+            return Ok(());
+        }
+        // From the foot of the page: a paragraph that grows moves only those below it.
+        parts.sort_by(|a, b| b.rect[1].total_cmp(&a.rect[1]));
+        let mut changed = false;
+        for p in parts {
+            let TextTarget::Block(lines) = &p.target else { continue };
+            // The page's letters that are the paragraph's, in its order, and where each is in its text.
+            let on = |l: &[f64; 4], i: &usize| { let b = t.chars[*i].quad.bbox(); let (x, y) = (f64::from(b.x0 + b.x1) / 2.0, f64::from(b.y0 + b.y1) / 2.0); x > l[0] - 0.5 && x < l[2] + 0.5 && y > l[1] && y < l[3] };
+            let own: Vec<usize> = lines.iter().flat_map(|l| (0..t.chars.len()).filter(move |i| on(l, i))).filter(|i| !t.chars[*i].c.is_whitespace()).collect();
+            let at: Vec<(usize, char)> = p.text.char_indices().filter(|c| !c.1.is_whitespace()).collect();
+            if own.len() != at.len() || own.iter().zip(&at).any(|(i, a)| t.chars[*i].c != a.1) {
+                continue;
+            }
+            let mut spans: Vec<std::ops::Range<usize>> = vec![];
+            hits.retain(|h| {
+                if h.page != page {
+                    return true;
+                }
+                let of = |i: &usize| (h.start..h.end).contains(i);
+                let (Some(a), Some(b)) = (own.iter().position(of), own.iter().rposition(of)) else { return true };
+                spans.push(at[a].0..at[b].0 + at[b].1.len_utf8());
+                false
+            });
+            if spans.is_empty() {
+                continue;
+            }
+            spans.sort_by_key(|r| r.start);
+            let mut words = p.text.clone();
+            for r in spans.iter().rev() {
+                words.replace_range(r.clone(), with);
+            }
+            match self.set_words(page, &p, &words) {
+                Ok(_) => (*n, changed) = (*n + spans.len(), true),
+                Err(e) => why.push(e.message),
+            }
+        }
+        if changed {
+            // The letters of the page are numbered anew.
+            let now = self.document().text_page(page)?;
+            for h in hits.iter_mut().filter(|h| h.page == page) {
+                let said: Vec<char> = t.chars[h.start..h.end].iter().map(|c| c.c).collect();
+                let old = t.chars[h.start].quad.bbox();
+                let far = |i: &usize| { let b = now.chars[*i].quad.bbox(); (b.x0 - old.x0).hypot(b.y0 - old.y0) };
+                let found = (0..(now.chars.len() + 1).saturating_sub(said.len())).filter(|i| now.chars[*i..i + said.len()].iter().map(|c| c.c).eq(said.iter().copied())).min_by(|a, b| far(a).total_cmp(&far(b)));
+                if let Some(i) = found {
+                    (h.start, h.end) = (i, i + said.len());
+                    h.rects = now.range_rects(h.start..h.end).iter().map(|r| [r.x0, r.y0, r.x1, r.y1].map(f64::from)).collect();
+                }
+            }
+        }
+        Ok(())
     }
 }
 

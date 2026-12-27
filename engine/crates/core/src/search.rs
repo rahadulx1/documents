@@ -115,7 +115,7 @@ pub fn fold_text(s: &str, out: &mut String, from: &mut Vec<u32>) {
             space = false;
         }
         expand(c, |e| {
-            if !is_combining_mark(e) {
+            if !is_combining_mark(e) || spells(e) {
                 let f = fold(e);
                 out.push(f);
                 from.extend(std::iter::repeat_n(i as u32, f.len_utf8()));
@@ -143,13 +143,20 @@ fn is_arabic_diacritic(c: char) -> bool {
     )
 }
 
+/// AxPDF: marks that are letters of their word rather than accents on them: the vowel signs and
+/// joiners of the scripts of South and Southeast Asia. Without them `গান` was `গন` too.
+#[inline]
+fn spells(c: char) -> bool {
+    matches!(c as u32, 0x0900..=0x0DFF | 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF) && !matches!(c, '\u{093C}' | '\u{09BC}' | '\u{0A3C}' | '\u{0ABC}' | '\u{0B3C}')
+}
+
 /// Whether a combining mark is ignored during matching: all combining marks when
 /// `ignore_diacritics` is set, and Arabic harakat when `strip_arabic` is set (always true
 /// for literal queries, and true for regexes that do not explicitly reference Arabic marks).
 #[inline]
 fn is_ignored_mark(c: char, ignore_diacritics: bool, strip_arabic: bool) -> bool {
     if ignore_diacritics {
-        is_combining_mark(c)
+        is_combining_mark(c) && !spells(c)
     } else {
         strip_arabic && is_arabic_diacritic(c)
     }
@@ -640,7 +647,7 @@ impl Query {
                     || new[i + old.len()..]
                         .chars()
                         .find(|&c| c != '-')
-                        .is_none_or(|c| !is_combining_mark(c))
+                        .is_none_or(|c| !is_combining_mark(c) || spells(c))
             })
         }
     }
@@ -753,7 +760,7 @@ impl Query {
                 && full[back_end(e) as usize..]
                     .chars()
                     .next()
-                    .is_some_and(|c| is_combining_mark(c) && !(q.strip_arabic && is_arabic_diacritic(c)))
+                    .is_some_and(|c| is_combining_mark(c) && !spells(c) && !(q.strip_arabic && is_arabic_diacritic(c)))
             {
                 return false;
             }

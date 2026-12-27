@@ -13,7 +13,7 @@ use documents_core::ops::edit::form_author::FieldPatch;
 use documents_core::ops::edit::links::{DestFit, LinkSpec, LinkTarget};
 use documents_core::ops::edit::page_shapes::ShapeChange;
 use documents_core::ops::edit::picture::{ImageData, natural_size};
-use documents_core::ops::edit::text::{Grow, Manual, TextTarget};
+use documents_core::ops::edit::text::{Manual, TextTarget};
 use documents_core::ops::edit::{Align, Op};
 use documents_core::{Changed, Session};
 use gpui::{prelude::*, *};
@@ -329,9 +329,7 @@ impl Main {
                         let t = &parts.text[i];
                         s.apply(Op::MoveText { page, target: t.target.clone(), delta: [r[0] - old[0], r[1] - old[1]] })?;
                     }
-                    Part::Text(i) => if let TextTarget::Block(lines) = &parts.text[i].target {
-                        s.apply(Op::ReflowText { page, lines: lines.clone(), x: [r[0], r[2]], grow: Grow::Push })?;
-                    },
+                    Part::Text(i) => drop(s.widen(page, &parts.text[i], [r[0], r[2]])?),
                     Part::Image(index) => drop(s.apply(Op::MovePageImage { page, index, rect: r })?),
                     Part::Shape(index) => s.change_shape(page, index, ShapeChange::To(r))?,
                     Part::Link(i) => {
@@ -717,7 +715,7 @@ impl Main {
         let k = look.unwrap_or(Look { family: self.settings.font.clone(), size: self.settings.size, bold: false, italic: false, color: [0.0; 3], align: Set::Left, leading: 1.2 });
         let mut common: Vec<String> = ["Helvetica", "Times", "Courier"].map(String::from).into();
         let here: HashSet<String> = cx.text_system().all_font_names().into_iter().collect();
-        common.extend(["Arial", "Times New Roman", "Courier New", "Calibri", "Cambria", "Georgia", "Verdana", "Trebuchet MS"].into_iter().filter(|f| here.contains(*f)).map(String::from));
+        common.extend(["Arial", "Times New Roman", "Courier New", "Calibri", "Cambria", "Georgia", "Verdana", "Trebuchet MS", "Nirmala UI", "Vrinda", "Shonar Bangla", "Kohinoor Bangla", "Bangla Sangam MN", "Bangla MN", "SolaimanLipi", "Kalpurush"].into_iter().filter(|f| here.contains(*f)).map(String::from));
         let at = common.iter().position(|f| *f == k.family).unwrap_or(common.len());
         common.push("Another".into());
         let names = common.clone();

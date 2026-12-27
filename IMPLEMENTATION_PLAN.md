@@ -6,7 +6,7 @@ How [ARCHITECTURE.md](ARCHITECTURE.md) is built. The phases are kept as they wer
 |---|---|
 | 0 to 6 | Done. 0.5.0 is the first published preview |
 | 7 | In progress. Done: speed of every command on the large files (Mac), keyboard and screen reader, every ribbon button, guides, installers |
-| | Still to do: Bangla editing, 24 hours of damaged files, a comparison with Foxit, use on a real Windows PC |
+| | Bangla editing done, but its scans can't be recognised: macOS doesn't read Bangla yet, and Windows is still to be tried. Still to do: 24 hours of damaged files, a comparison with Foxit, use on a real Windows PC |
 
 **Done differently than planned:** pushes are tested on Windows only and releases on both systems, because a Mac at GitHub uses up a private repository's minutes ten times as fast; drawing was compared with Apple's engine and Poppler instead of PDFium; the three OCR engines weren't compared.
 

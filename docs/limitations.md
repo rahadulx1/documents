@@ -10,7 +10,9 @@ Everything known that is missing or works differently than you might expect.
 - Short lines under one another without bullets or numbers may be taken for one paragraph. Split them with *Split*. An item of one line stays on one line however much you type; press Enter where it should break.
 - Only shapes can be brought forward or back. Shapes inside a repeated part of the page can't be changed.
 - Some text can't be changed safely, for instance where fonts are damaged. Documents then says so and leaves the page alone.
-- Text is edited in languages written with Latin letters. Others are shown, searched and copied.
+- Text is edited in English and other languages written with Latin letters, and in Bangla. Others are shown, searched and copied.
+- A Bangla paragraph is set anew as a whole when it changes. Its font is taken from your computer: where the document's own isn't there, the closest that is. A paragraph with several colours or sizes gets the first of them. Documents says so each time.
+- Old Bangla documents made with fonts such as SutonnyMJ hold Latin letters that only look like Bangla. They are shown right, but can't be searched, copied or edited as Bangla.
 - Links to other files can't be made.
 
 ## Reading
@@ -38,7 +40,8 @@ Everything known that is missing or works differently than you might expect.
 
 ## Scans, converting and comparing
 
-- The languages that can be recognised are those the system can read. On Windows they are added in Settings, under the language's options.
+- The languages that can be recognised are those the system can read. On Windows they are added in Settings, under the language's options. macOS doesn't read Bangla yet.
+- Spelling is checked in Bangla only where Windows has a dictionary for it. macOS has none.
 - On Windows only network scanners are found, not those on a cable.
 - New documents are made from JPEG and PNG pictures only.
 - Exported Word files are set to be edited: pages break at other places than in the PDF.

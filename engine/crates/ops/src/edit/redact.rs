@@ -458,8 +458,11 @@ fn shading_type(s: &Obj) -> Option<i64> {
     }
 }
 
-/// Lower case, whitespace runs as one space: how redacted text is matched elsewhere.
+/// Lower case, whitespace runs as one space: how redacted text is matched elsewhere. AxPDF: letters
+/// with their marks taken apart, and joiners left out, as the same word can be stored either way.
 fn norm(s: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let s: String = s.nfd().filter(|c| !matches!(c, '\u{AD}' | '\u{200B}'..='\u{200D}' | '\u{FEFF}')).collect();
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
@@ -2609,16 +2612,17 @@ pub fn redact(d: &mut EditDoc, areas: &[(usize, Vec<[f64; 4]>)], images: &[Redac
     let mut short = Vec::new();
     let terms: Vec<String> = terms
         .iter()
-        .map(|t| norm(t))
-        .filter(|t| {
+        .filter_map(|given| {
+            let t = norm(given);
             if t.is_empty() {
-                return false;
+                return None;
             }
-            if t.chars().filter(|c| !c.is_whitespace()).count() < 3 {
-                short.push(t.clone());
-                return false;
+            // Counted as given: taken apart, one letter with two marks is three.
+            if given.chars().filter(|c| !c.is_whitespace()).count() < 3 {
+                short.push(given.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase());
+                return None;
             }
-            true
+            Some(t)
         })
         .collect();
     short.sort();

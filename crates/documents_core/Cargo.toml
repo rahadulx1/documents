@@ -13,6 +13,7 @@ reader-core = { path = "../../engine/crates/core", features = ["system-fonts", "
 reader-ops = { path = "../../engine/crates/ops", features = ["signing"] }
 reader-js = { path = "../../engine/crates/js" }
 regex = "1"
+unicode-normalization = "0.1"
 reader-export = { path = "../../engine/crates/export", features = ["edit", "docx", "xlsx", "images", "files"] }
 reader-scan = { path = "../../engine/crates/scan", features = ["pdf"] }
 roxmltree = "0.21"

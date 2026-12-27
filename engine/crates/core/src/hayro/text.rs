@@ -42,6 +42,115 @@ fn closed(path: &BezPath) -> BezPath {
     out
 }
 
+/// AxPDF: whether `drawn` is a letter or two with one stand-in among them for `actual`, a cluster of
+/// a script of India or Bangladesh.
+fn stands_in(drawn: &str, actual: &str) -> bool {
+    let indic = |c: char| (0x0900..0x0D80).contains(&(c as u32)) || is_invisible_format(c);
+    actual.chars().any(|c| virama(c) || is_combining_mark(c))
+        && actual.chars().all(indic)
+        && drawn.chars().count() <= 4
+        && drawn.chars().filter(|&c| !indic(c) && !is_pua_or_replacement(c)).count() == 1
+}
+
+/// AxPDF: vowel signs of the scripts of India and Bangladesh drawn before the consonants they are
+/// spelled after.
+fn drawn_before(c: char) -> bool {
+    matches!(c, '\u{093F}' | '\u{09BF}' | '\u{09C7}' | '\u{09C8}' | '\u{0A3F}' | '\u{0ABF}' | '\u{0B47}' | '\u{0BC6}'..='\u{0BC8}' | '\u{0D46}'..='\u{0D48}')
+}
+
+fn virama(c: char) -> bool {
+    matches!(c as u32, 0x094D | 0x09CD | 0x0A4D | 0x0ACD | 0x0B4D | 0x0BCD | 0x0C4D | 0x0CCD | 0x0D4D)
+}
+
+/// A consonant of those scripts (their blocks are laid out alike).
+fn indic_consonant(c: char) -> bool {
+    let u = c as u32;
+    (0x0900..0x0D80).contains(&u) && (matches!(u & 0x7F, 0x15..=0x39 | 0x58..=0x5F) || matches!(u, 0x09CE | 0x09F0 | 0x09F1))
+}
+
+/// A joined letter as it is spelled, where its font has the joiner after both consonants, as older
+/// ones do (`পর্` for `প্র`). In one glyph that order can't be anything else.
+fn joiner_last(t: &str) -> Option<String> {
+    let mut c: Vec<char> = t.chars().collect();
+    let n = c.len();
+    (n >= 3 && virama(c[n - 1]) && indic_consonant(c[n - 2]) && indic_consonant(c[n - 3])).then(|| {
+        c.swap(n - 1, n - 2);
+        c.into_iter().collect()
+    })
+}
+
+/// AxPDF: `glyphs` with each such sign, and an r drawn above the consonant it is spelled before (a
+/// reph), put together with its consonants as it is spelled, or none when there are none: most
+/// programs give the letters of these scripts in the order they are drawn, and `আমি` was read as
+/// `আিম`: not found, and wrong when copied.
+fn as_spelled(glyphs: &[RawGlyph]) -> Option<Vec<RawGlyph>> {
+    let one = |t: &str| { let mut c = t.chars(); c.next().filter(|_| c.next().is_none()) };
+    let sign = |g: &RawGlyph| one(&g.text).is_some_and(drawn_before);
+    let reph = |g: &RawGlyph| { let mut c = g.text.chars(); matches!((c.next(), c.next(), c.next()), (Some('\u{09B0}' | '\u{0930}' | '\u{09F0}'), Some(v), None) if virama(v)) };
+    if !glyphs.iter().any(|g| sign(g) || reph(g) || joiner_last(&g.text).is_some()) {
+        return None;
+    }
+    let glyphs: Vec<RawGlyph> = glyphs.iter().map(|g| RawGlyph { text: joiner_last(&g.text).unwrap_or_else(|| g.text.clone()), ..g.clone() }).collect();
+    let glyphs = &glyphs[..];
+    let extent = |g: &RawGlyph, d: Point| g.quad.points.iter().map(|p| dot(*p, d)).fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), u| (a.min(u), b.max(u)));
+    // Whether `b` is drawn right after `a` on its line.
+    let follows = |a: &RawGlyph, b: &RawGlyph| {
+        let d = a.quad.direction();
+        let near = 0.35 * a.size.max(1.0);
+        let n = Point::new(-d.y, d.x);
+        dot(b.quad.direction(), d) > 0.98 && (extent(b, d).0 - extent(a, d).1).abs() < near && (dot(a.quad.points[3], n) - dot(b.quad.points[3], n)).abs() < near
+    };
+    let starts = |g: &RawGlyph| g.text.chars().next().is_some_and(indic_consonant);
+    let mut out: Vec<RawGlyph> = Vec::with_capacity(glyphs.len());
+    let mut i = 0;
+    while i < glyphs.len() {
+        let first = i + usize::from(sign(&glyphs[i]));
+        // The consonants from `first`: joined by viramas, and with their dots below.
+        let mut end = first;
+        while let Some(g) = glyphs.get(end) {
+            let joined = end > first && (glyphs[end - 1].text.chars().next_back().is_some_and(virama) || g.text.chars().next().is_some_and(|c| virama(c) || matches!(c, '\u{09BC}' | '\u{093C}')));
+            let fits = if end == first { starts(g) && !reph(g) } else { joined && !reph(g) };
+            if !fits || end > 0 && end > i && !follows(&glyphs[end - 1], g) || end - first > 8 {
+                break;
+            }
+            end += 1;
+        }
+        let with_sign = first > i && end > first;
+        let above = end > first && glyphs.get(end).is_some_and(reph) && extent(&glyphs[end], glyphs[i].quad.direction()).0 < extent(&glyphs[end - 1], glyphs[i].quad.direction()).1 + 0.1 * glyphs[i].size;
+        if !with_sign && !above {
+            out.push(glyphs[i].clone());
+            i += 1;
+            continue;
+        }
+        let mut last = end + usize::from(above);
+        let mut text = if above { glyphs[end].text.clone() } else { String::new() };
+        text.extend(glyphs[first..end].iter().map(|g| g.text.as_str()));
+        if with_sign {
+            text.push_str(&glyphs[i].text);
+            // The other half of a sign on both sides: `ো` is drawn as `ে` and `া`.
+            if let Some(g) = glyphs.get(last)
+                && one(&g.text).is_some_and(|c| matches!(c, '\u{09BE}' | '\u{09D7}' | '\u{0B3E}' | '\u{0B56}' | '\u{0B57}' | '\u{0BBE}' | '\u{0BD7}' | '\u{0D3E}' | '\u{0D57}'))
+                && follows(&glyphs[end - 1], g)
+            {
+                let both: String = [glyphs[i].text.as_str(), &g.text].concat().nfc().collect();
+                if one(&both).is_some() {
+                    text.truncate(text.len() - glyphs[i].text.len());
+                    text.push_str(&both);
+                    last += 1;
+                }
+            }
+        }
+        let part = &glyphs[i..last];
+        let flat: Vec<bool> = part.iter().map(|g| { let (a, b) = extent(g, part[0].quad.direction()); b - a < 0.01 * g.size.max(1.0) }).collect();
+        match joint_quad(part, &flat) {
+            Some(quad) => out.push(RawGlyph { text, quad, ink: part.iter().map(|g| g.ink).fold(0.0, f32::max), covered: part.iter().all(|g| g.covered), invisible: part.iter().all(|g| g.invisible), ..part[usize::from(with_sign)].clone() }),
+            None => out.extend(part.iter().cloned()),
+        }
+        i = last;
+    }
+    Some(out)
+}
+
 struct Marked {
     mcid: Option<i32>,
     actual: Option<ActualText>,
@@ -357,6 +466,9 @@ struct Collect {
     zero_advance: Vec<bool>,
     /// Whether each collected glyph came from an accepted `/ActualText` sequence.
     from_actual: Vec<bool>,
+    /// How many conjuncts in a row were read from what is recorded for a stand-in, and the glyph
+    /// after the last.
+    stand_ins: (usize, usize),
     /// Fonts read so far (styled): the font dictionary's identity, its `RawGlyph::font` key and
     /// weight. A page uses a handful, so a list.
     fonts: Vec<(u64, u32, u16)>,
@@ -708,7 +820,13 @@ impl Collect {
         let Some(quad) = joint_quad(glyphs, zero_advs) else {
             return;
         };
-        if !should_use_actual(&drawn, &actual.text, glyphs) {
+        // AxPDF: a conjunct whose glyph has only a stand-in for a letter (macOS and Chrome give `স্ত্র`
+        // as `T` or `W`) is read as recorded. Three in a row and no more: no word is hidden so.
+        let stand_in = stands_in(&drawn, &actual.text);
+        if stand_in {
+            self.stand_ins = if self.stand_ins.1 == start { (self.stand_ins.0 + 1, start + 1) } else { (1, start + 1) };
+        }
+        if !(stand_in && self.stand_ins.0 <= 3) && !should_use_actual(&drawn, &actual.text, glyphs) {
             return;
         }
         let rep_offset = zero_advs.iter().position(|&z| !z).unwrap_or(0);
@@ -1054,7 +1172,7 @@ fn place(g: &RawGlyph) -> (String, [u32; 4]) {
 }
 
 fn collect(b: &HayroBackend, index: usize, styled: bool, clipped: Option<Vec<RawGlyph>>, visibility: Arc<OcgVisibility>) -> (PageContent, Vec<RawGlyph>, bool) {
-    let mut dev = Collect { areas: Default::default(), cells: Default::default(), painted: Vec::new(), clips: Vec::new(), groups: Vec::new(), stamp: Vec::new(), fills: 0, out: PageContent::default(), clipped, calls: 0, styled, marked: Vec::new(), zero_advance: Vec::new(), from_actual: Vec::new(), fonts: Vec::new(), seen: Vec::new(), type3: Vec::new() };
+    let mut dev = Collect { areas: Default::default(), cells: Default::default(), painted: Vec::new(), clips: Vec::new(), groups: Vec::new(), stamp: Vec::new(), fills: 0, out: PageContent::default(), clipped, calls: 0, styled, marked: Vec::new(), zero_advance: Vec::new(), from_actual: Vec::new(), stand_ins: (0, 0), fonts: Vec::new(), seen: Vec::new(), type3: Vec::new() };
     // The thread's render cache holds the document's parsed fonts: a fresh cache per page spent
     // 37% of extraction parsing them again. A stop at the call cap keeps what was collected.
     let mut hid_oc = false;
@@ -1088,5 +1206,8 @@ fn collect(b: &HayroBackend, index: usize, styled: bool, clipped: Option<Vec<Raw
         })
     });
     dev.drop_duplicate_zero_advance_marks();
+    if let Some(glyphs) = as_spelled(&dev.out.glyphs) {
+        dev.out.glyphs = glyphs;
+    }
     (dev.out, dev.clipped.unwrap_or_default(), hid_oc)
 }

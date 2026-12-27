@@ -282,3 +282,15 @@ fn a_fax_picture_with_a_damaged_width_shows_soon() {
         assert!(began.elapsed().as_secs() < 20);
     }
 }
+
+/// Dashes of a line of a damaged width, sixty billion points long, aren't made one by one.
+#[test]
+fn a_dashed_line_with_a_damaged_width_shows_soon() {
+    let show = "/G gs 50 62147483647 m 400 200 l S";
+    let pdf = format!("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</ExtGState<</G 5 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length {}>>stream\n{show}\nendstream endobj\n5 0 obj<</LW 99999999999999999999/D[[0.0917 183.33]0]>>endobj\ntrailer<</Root 1 0 R/Size 6>>\n", show.len());
+    let s = Session::from_bytes(pdf.into_bytes()).unwrap();
+    let began = std::time::Instant::now();
+    let page = s.document().render_complete(&documents_core::core::RenderRequest::page(0, 1.0), &Default::default());
+    println!("{} in {:?}", page.is_ok(), began.elapsed());
+    assert!(began.elapsed().as_secs() < 20);
+}

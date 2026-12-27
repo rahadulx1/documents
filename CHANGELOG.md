@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+Bangla, as English:
+
+- Bangla in a document is edited where it stands, whether Documents, a browser or macOS wrote it: words, looks, width and place. A paragraph that grows moves the text below it.
+- Bangla typed into a document reads back, is found and is copied as it was typed. Some of its letters came back in another order before, or as others.
+- Bangla in documents that store its letters in the order they're drawn (`আিম` for `আমি`) is read as it is spelled. This holds for the other scripts of India too.
+- Find tells `গান` from `গন`: vowel signs are letters, not accents. A letter with a dot below is found however the document stores it, and Replace and redaction know it too.
+- Backspace takes off one sign, not the whole joined letter. Bangla fonts are in the list of fonts, and Bangla words aren't called misspelled where the system has no dictionary for them.
+- Text after a sign set higher or lower than its letter, as in `বন্ধু`, in Arabic and in Thai, was lost when it was typed into a document.
+- A dashed line of a damaged width and length could take all memory.
+
 ## [0.5.5] - 2026-12-28
 
 - The app is called **Documents** now; it was AxPDF. Settings and unsaved changes come along, and on Windows it takes the place of the earlier one. On a Mac, delete the old AxPDF from Applications.

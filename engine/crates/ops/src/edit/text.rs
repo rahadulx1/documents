@@ -59,6 +59,8 @@ pub struct Run {
     pub text: String,
     /// Page space.
     pub rect: [f64; 4],
+    /// Where its first letter stands, from the page's top (AxPDF).
+    pub baseline: f64,
     /// The font size, in page space points.
     pub size: f64,
     /// The font's name (without a subset's tag).
@@ -1817,6 +1819,7 @@ pub(crate) fn runs_detailed(d: &EditDoc, page: usize) -> Result<(Vec<Run>, Vec<R
             index,
             text: s.pieces.iter().map(|p| p.ch.as_str()).collect(),
             rect: s.rect,
+            baseline,
             size: s.page_size,
             font: face.name.clone(),
             blocked: s.blocked.clone(),

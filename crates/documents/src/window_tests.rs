@@ -486,6 +486,33 @@ fn text_is_changed_where_it_stands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn bangla_is_typed_found_and_replaced(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let f = file(dir.path(), "a.pdf", &["আমি বাংলায় গান গাই"]);
+    let mut w = open(cx, dir.path(), vec![f.clone()]);
+    w.run(Cmd::Use(Tool::Edit));
+    parts(&mut w);
+    let on = w.at(0, 100.0, 90.0);
+    click(&mut w, on);
+    click(&mut w, on);
+    assert!(w.main.read_with(w.cx, |m, _| m.typing.is_some()));
+    w.cx.simulate_input(" বন্ধুর ক্ষি");
+    // One sign at a time, not the whole joined letter.
+    w.cx.simulate_keystrokes("backspace");
+    w.cx.simulate_input("ীর");
+    w.run(Cmd::Save);
+    w.until("it is saved", |m| m.tab().is_some_and(|t| t.busy.is_none() && !t.snap.as_ref().unwrap().modified));
+    assert_eq!(page_words(&w).trim(), "আমি বাংলায় গান গাই বন্ধুর ক্ষীর");
+    w.run(Cmd::Escape);
+    w.run(Cmd::Replace);
+    w.main.update(w.cx, |m, cx| { m.find_field.clone().update(cx, |f, cx| f.set("গান", cx)); m.replace_field.clone().update(cx, |f, cx| f.set("কবিতা", cx)); m.search(cx) });
+    w.until("it is found", |m| m.tab().unwrap().find.count == 1 && !m.tab().unwrap().find.running);
+    w.main.update(w.cx, |m, cx| m.replace_hits(true, cx));
+    w.idle();
+    assert_eq!(page_words(&w).trim(), "আমি বাংলায় কবিতা গাই বন্ধুর ক্ষীর");
+}
+
+#[gpui::test]
 fn text_is_moved_deleted_and_added(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let f = file(dir.path(), "a.pdf", &["Hello there"]);

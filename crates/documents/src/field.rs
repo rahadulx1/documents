@@ -138,6 +138,14 @@ impl Field {
     fn before(&self, at: usize) -> usize {
         self.text[..at].grapheme_indices(true).next_back().map_or(0, |(i, _)| i)
     }
+    /// How far back Backspace deletes: in the scripts of South Asia one sign, not all of a joined
+    /// letter, as everywhere else on both systems.
+    fn rubbed(&self, at: usize) -> usize {
+        match self.text[..at].chars().next_back() {
+            Some(c) if ('\u{0900}'..'\u{0E00}').contains(&c) => at - c.len_utf8(),
+            _ => self.before(at),
+        }
+    }
     fn after(&self, at: usize) -> usize {
         self.text[at..].graphemes(true).next().map_or(self.text.len(), |g| at + g.len())
     }
@@ -329,7 +337,7 @@ impl Render for Field {
             .track_focus(&self.focus)
             .w_full()
             .cursor(CursorStyle::IBeam)
-            .on_action(cx.listener(|f, _: &Backspace, _, cx| { let to = f.before(f.caret()); f.delete_to(to, cx) }))
+            .on_action(cx.listener(|f, _: &Backspace, _, cx| { let to = f.rubbed(f.caret()); f.delete_to(to, cx) }))
             .on_action(cx.listener(|f, _: &Delete, _, cx| { let to = f.after(f.caret()); f.delete_to(to, cx) }))
             .on_action(cx.listener(|f, _: &DeleteWord, _, cx| { let to = f.word_before(f.caret()); f.delete_to(to, cx) }))
             .on_action(cx.listener(|f, _: &Left, _, cx| { let to = if f.sel.is_empty() { f.before(f.caret()) } else { f.sel.start }; f.go(to, false, cx) }))

@@ -41,9 +41,14 @@ fn byte_at(text: &str, at: usize) -> usize {
     text.len()
 }
 
+/// Whether a word is written in Bangla, which has a dictionary of its own or none.
+fn bangla(word: &str) -> bool {
+    word.chars().any(|c| ('\u{0980}'..'\u{0A00}').contains(&c))
+}
+
 #[cfg(target_os = "macos")]
 mod system {
-    use super::{HashSet, Miss, byte_at};
+    use super::{HashSet, Miss, bangla, byte_at};
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSRange, NSString};
 
@@ -57,6 +62,7 @@ mod system {
     fn look(text: &str, known: &HashSet<String>) -> Option<Miss> {
         let checker = NSSpellChecker::sharedSpellChecker();
         let s = NSString::from_str(text);
+        let reads_bangla = checker.availableLanguages().iter().any(|l| l.to_string().starts_with("bn"));
         let mut from = 0isize;
         loop {
             let r = checker.checkSpellingOfString_startingAt(&s, from);
@@ -66,7 +72,8 @@ mod system {
             }
             from = (r.location + r.length) as isize;
             let bytes = byte_at(text, r.location)..byte_at(text, r.location + r.length);
-            if known.contains(&text[bytes.clone()]) {
+            // Without a dictionary for them, all words of Bangla would be wrong.
+            if known.contains(&text[bytes.clone()]) || bangla(&text[bytes.clone()]) && !reads_bangla {
                 continue;
             }
             let range = NSRange::new(r.location, r.length);
@@ -79,20 +86,22 @@ mod system {
 
 #[cfg(windows)]
 mod system {
-    use super::{HashSet, Miss, byte_at};
+    use super::{HashSet, Miss, bangla, byte_at};
     use windows::Win32::Globalization::{GetUserDefaultLocaleName, ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory};
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
     use windows::core::{HSTRING, PCWSTR};
 
-    fn checker() -> Option<ISpellChecker> {
+    /// The checker of the first of `langs` there is one for, or of the person's own language.
+    fn checker(langs: &[&str], own: bool) -> Option<ISpellChecker> {
         // SAFETY: plain calls into the system's spelling service, on the thread where `start` has
         // started COM.
         unsafe {
             let f: ISpellCheckerFactory = CoCreateInstance(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER).ok()?;
             let mut name = [0u16; 85];
             let n = GetUserDefaultLocaleName(&mut name);
-            let own = HSTRING::from_wide(&name[..(n.max(1) - 1) as usize]);
-            [own, HSTRING::from("en-US")].iter().find(|l| f.IsSupported(*l).is_ok_and(|b| b.as_bool())).and_then(|l| f.CreateSpellChecker(l).ok())
+            let first = own.then(|| HSTRING::from_wide(&name[..(n.max(1) - 1) as usize]));
+            let all: Vec<HSTRING> = first.into_iter().chain(langs.iter().map(|l| HSTRING::from(*l))).collect();
+            all.iter().find(|l| f.IsSupported(*l).is_ok_and(|b| b.as_bool())).and_then(|l| f.CreateSpellChecker(l).ok())
         }
     }
     pub fn start() {
@@ -100,10 +109,15 @@ mod system {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     }
     pub fn ready() -> bool {
-        checker().is_some()
+        checker(&["en-US"], true).is_some()
     }
     pub fn first(text: &str, known: &HashSet<String>) -> Option<Miss> {
-        let c = checker()?;
+        // Each dictionary for the words of its own script; whichever is wrong first.
+        let own = checker(&["en-US"], true).and_then(|c| wrong(&c, text, known, false));
+        let other = bangla(text).then(|| checker(&["bn-BD", "bn-IN"], false)).flatten().and_then(|c| wrong(&c, text, known, true));
+        [own, other].into_iter().flatten().min_by_key(|m| m.range.start)
+    }
+    fn wrong(c: &ISpellChecker, text: &str, known: &HashSet<String>, in_bangla: bool) -> Option<Miss> {
         // SAFETY: the strings passed live through each call, and those given back are freed once
         // copied, as the service asks.
         unsafe {
@@ -113,7 +127,7 @@ mod system {
                 let Some(e) = e.take() else { break };
                 let (Ok(at), Ok(len)) = (e.StartIndex(), e.Length()) else { continue };
                 let range = byte_at(text, at as usize)..byte_at(text, (at + len) as usize);
-                if known.contains(&text[range.clone()]) { continue }
+                if known.contains(&text[range.clone()]) || bangla(&text[range.clone()]) != in_bangla { continue }
                 let mut guesses = vec![];
                 if let Ok(list) = c.Suggest(&HSTRING::from(&text[range.clone()])) {
                     let mut w = [windows::core::PWSTR::null()];
@@ -153,6 +167,14 @@ mod tests {
     fn places_count_letters_outside_the_basic_plane_twice() {
         let t = "é😀ab";
         assert_eq!((byte_at(t, 0), byte_at(t, 1), byte_at(t, 3), byte_at(t, 9)), (0, 2, 6, 8));
+    }
+
+    /// With a dictionary for it or without one, right words aren't called wrong.
+    #[test]
+    fn bangla_isnt_all_misspelled() {
+        let (tell, told) = mpsc::channel();
+        assert!(aside(move || drop(tell.send(first("আমি বাংলায় গান গাই and sing", &HashSet::new()).map(|m| m.range)))));
+        assert_eq!(told.recv().unwrap(), None);
     }
 
     /// Only where the system has an English dictionary, as a build machine may not.

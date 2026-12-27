@@ -178,7 +178,7 @@ impl Session {
     }
 
     /// Make the shown document match the editor.
-    fn refresh(&mut self) -> Result<()> {
+    pub(crate) fn refresh(&mut self) -> Result<()> {
         if let Some(e) = &self.edit {
             self.shown = if e.has_overlay() { self.base.with_overlay(e.overlay()?)? } else { self.base.clone() };
             self.revision += 1;

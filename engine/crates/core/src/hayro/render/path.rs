@@ -70,6 +70,13 @@ fn visible_dashes(path: &BezPath, stroke: &kurbo::Stroke, view: Rect, tolerance:
     if !(period > 0.0 && period.is_finite()) {
         return out;
     }
+    // AxPDF: a line of a damaged width reaches the page from everywhere, and hundreds of millions
+    // of its dashes were made: it's drawn whole.
+    let shown: f64 = pieces.iter().map(|(_, p)| kurbo::Shape::perimeter(p, 1.0)).sum();
+    if !(shown / period * stroke.dash_pattern.len() as f64 <= 10.0 * MAX_DASHES) {
+        out.extend(pieces.into_iter().flat_map(|(_, p)| p));
+        return out;
+    }
     for (at, piece) in pieces {
         let phase = (stroke.dash_offset + at).rem_euclid(period);
         if !phase.is_finite() {
