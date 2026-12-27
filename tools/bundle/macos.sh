@@ -136,6 +136,13 @@ rm -rf "$iconset"
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$min_os</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>AxPDF looks for scanners on your network when you choose Scan.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_uscan._tcp</string>
+		<string>_uscans._tcp</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>

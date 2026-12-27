@@ -150,6 +150,8 @@ pub enum Op {
     InsertImages { at: usize, images: Vec<super::picture::ImageData> },
     /// Scanned pages, each one image as the scan pipeline encoded it, inserted before page `at`
     /// into the document's own page tree (see [`super::scan`]). One scan run is one of these.
+    /// AxPDF: put cleaned scans in place of those that are all of these pages.
+    ReplaceScans(Vec<(usize, super::scan::ScanPage)>),
     InsertScans { at: usize, pages: Vec<super::scan::ScanPage> },
     /// Invisible text over page `page` (recognised words), so it can be searched and selected.
     AddTextLayer { page: usize, words: Vec<super::scan::LayerWord> },
@@ -494,6 +496,12 @@ impl Op {
             Op::InsertImages { at, images } => {
                 super::images::insert(d, *at, images)?;
                 d.st.labels_set = false;
+                Ok(OpResult::None)
+            }
+            Op::ReplaceScans(list) => {
+                for (at, p) in list {
+                    super::scan::replace(d, *at, p)?;
+                }
                 Ok(OpResult::None)
             }
             Op::InsertScans { at, pages } => {

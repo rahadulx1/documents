@@ -3,6 +3,7 @@
 
 use crate::layout::Spread;
 use crate::theme::Mode;
+use axpdf_document::convert::FileKind;
 use gpui::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,7 @@ pub enum Panel {
     Comments,
     Layers,
     Attachments,
+    Differences,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,12 +46,17 @@ pub enum Tool {
     Redact,
     Sign,
     SignBox,
+    Distance,
+    Path,
+    Area,
+    /// Draw along a known length to set the scale.
+    Calibrate,
 }
 
 impl Tool {
     /// Whether it adds or changes comments.
     pub fn comments(self) -> bool {
-        matches!(self, Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly | Tool::Note | Tool::TextBox | Tool::Ink | Tool::Line | Tool::Arrow | Tool::Rect | Tool::Ellipse | Tool::Stamp | Tool::Eraser | Tool::Sign)
+        matches!(self, Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly | Tool::Note | Tool::TextBox | Tool::Ink | Tool::Line | Tool::Arrow | Tool::Rect | Tool::Ellipse | Tool::Stamp | Tool::Eraser | Tool::Sign | Tool::Distance | Tool::Path | Tool::Area)
     }
 }
 
@@ -59,7 +66,7 @@ impl Cmd {
         use Cmd::*;
         matches!(self, Use(Tool::Edit | Tool::AddText | Tool::Link | Tool::Crop | Tool::Form | Tool::NewField(_) | Tool::Redact)
             | Uncrop | PaperSize | HeaderFooter | PageNumbers | Watermark | ImageMark | RemoveMarks | AddPicture | Paste | Replace | Spelling
-            | FlattenForm | FieldSetup | DuplicateField | TabOrder | FindFields | RedactFind | RedactPages | RedactApply | HiddenData | Password | RemovePassword)
+            | FlattenForm | FieldSetup | DuplicateField | TabOrder | FindFields | RedactFind | RedactPages | RedactApply | HiddenData | Password | RemovePassword | Recognise | Straighten | MakeSmaller | SetScale | Use(Tool::Calibrate))
     }
 }
 
@@ -178,6 +185,23 @@ pub enum Cmd {
     PlaceSignature,
     Certificate,
     CheckSignatures,
+    NewBlank,
+    NewFromPictures,
+    NewFromClipboard,
+    Scan,
+    Recognise,
+    Straighten,
+    Export(axpdf_document::convert::FileKind),
+    ExportPictures,
+    MakeSmaller,
+    Compare,
+    NextDifference,
+    PreviousDifference,
+    SaveDifferences,
+    EndCompare,
+    SetScale,
+    SaveMeasures,
+    FinishShape,
 }
 
 /// The one action every menu item and shortcut sends.
@@ -243,14 +267,18 @@ pub const KEYS: &[(&str, Cmd)] = &[
     ("tab", Cmd::NextField),
     ("shift-tab", Cmd::PreviousField),
     ("space", Cmd::UseField),
+    ("enter", Cmd::FinishShape),
+    ("f8", Cmd::NextDifference),
+    ("shift-f8", Cmd::PreviousDifference),
 ];
 
 pub fn bind(cx: &mut App) {
-    // Keys that also mean something in a text field are the field's while it has the focus.
+    // Keys that also mean something in a text field or a list of choices are theirs while they
+    // have the focus.
     let keys = KEYS.iter().map(|(k, c)| {
         let plain = !k.contains("secondary-") && !k.contains("ctrl-") && !k.starts_with('f') && !matches!(c, Cmd::Escape | Cmd::NextField | Cmd::PreviousField);
         let shared = matches!(c, Cmd::Undo | Cmd::Redo | Cmd::Copy | Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::RotateLeft | Cmd::RotateRight);
-        key(k, Run(*c), if plain || shared { "Main && !Field" } else { "Main" }, cx)
+        key(k, Run(*c), if plain || shared { "Main && !Field && !Options" } else { "Main" }, cx)
     }).collect::<Vec<_>>();
     cx.bind_keys(keys);
 }
@@ -306,6 +334,7 @@ pub fn name_of(c: Cmd) -> &'static str {
         Cmd::Sidebar => "Sidebar", Cmd::NextTab => "Next document", Cmd::PreviousTab => "Previous document", Cmd::Properties => "Document properties",
         Cmd::AddBookmark => "Add bookmark", Cmd::RotateLeft => "Turn page left", Cmd::RotateRight => "Turn page right",
         Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "This list", Cmd::Escape => "Cancel", Cmd::NextField => "Next form field", Cmd::PreviousField => "Previous form field", Cmd::UseField => "Tick or open the form field, or next page",
+        Cmd::FinishShape => "Finish the shape being measured", Cmd::NextDifference => "Next difference", Cmd::PreviousDifference => "Previous difference",
         _ => "",
     }
 }
@@ -316,9 +345,10 @@ pub fn menus() -> Vec<Menu> {
     let menu = |name: &'static str, items| Menu { name: name.into(), items, disabled: false };
     vec![
         menu("AxPDF", vec![i("About AxPDF", Cmd::About), i("Check for Updates…", Cmd::Updates), line(), i("Quit AxPDF", Cmd::Quit)]),
-        menu("File", vec![i("Open…", Cmd::Open), i("New Window", Cmd::NewWindow), line(), i("Save", Cmd::Save), i("Save As…", Cmd::SaveAs), line(), i("Print…", Cmd::Print), i("Properties…", Cmd::Properties), line(), i("Close", Cmd::Close)]),
+        menu("File", vec![i("New Document…", Cmd::NewBlank), i("New from Pictures…", Cmd::NewFromPictures), i("New from Clipboard", Cmd::NewFromClipboard), i("Scan…", Cmd::Scan), line(), i("Open…", Cmd::Open), i("New Window", Cmd::NewWindow), line(), i("Save", Cmd::Save), i("Save As…", Cmd::SaveAs), line(), i("Print…", Cmd::Print), i("Properties…", Cmd::Properties), line(), i("Close", Cmd::Close)]),
         menu("Edit", vec![i("Undo", Cmd::Undo), i("Redo", Cmd::Redo), line(), i("Cut", Cmd::Cut), i("Copy", Cmd::Copy), i("Paste", Cmd::Paste), i("Select All", Cmd::SelectAll), line(), i("Find…", Cmd::Find), i("Find Next", Cmd::FindNext), i("Find Previous", Cmd::FindPrevious), i("Find and Replace…", Cmd::Replace), line(), i("Edit Content", Cmd::Use(Tool::Edit)), i("Check Spelling…", Cmd::Spelling)]),
         menu("View", vec![i("Zoom In", Cmd::ZoomIn), i("Zoom Out", Cmd::ZoomOut), i("Actual Size", Cmd::ActualSize), i("Fit Width", Cmd::FitWidth), i("Fit Page", Cmd::FitPage), line(), i("Sidebar", Cmd::Sidebar), i("Dark Pages", Cmd::DarkPages), i("Split View", Cmd::SplitView), i("Full Screen", Cmd::FullScreen)]),
+        menu("Convert", vec![i("Recognise Text…", Cmd::Recognise), i("Straighten Scans…", Cmd::Straighten), line(), i("Export to Word…", Cmd::Export(FileKind::Word)), i("Export to Excel…", Cmd::Export(FileKind::Excel)), i("Export to Text…", Cmd::Export(FileKind::Text)), i("Export to Markdown…", Cmd::Export(FileKind::Markdown)), i("Export as Pictures…", Cmd::ExportPictures), line(), i("Make a Smaller Copy…", Cmd::MakeSmaller), i("Compare Documents…", Cmd::Compare)]),
         menu("Protect", vec![i("Mark for Redaction", Cmd::Use(Tool::Redact)), i("Find and Mark…", Cmd::RedactFind), i("Apply Redaction…", Cmd::RedactApply), i("Hidden Data…", Cmd::HiddenData), line(), i("Password…", Cmd::Password), i("Remove Password", Cmd::RemovePassword), line(), i("Place My Signature", Cmd::PlaceSignature), i("Sign with Certificate…", Cmd::Certificate), i("Check Signatures…", Cmd::CheckSignatures)]),
         menu("Go", vec![i("Next Page", Cmd::Next), i("Previous Page", Cmd::Previous), i("First Page", Cmd::First), i("Last Page", Cmd::Last), i("Go to Page…", Cmd::GoTo), line(), i("Back", Cmd::Back), i("Forward", Cmd::Forward)]),
         menu("Help", vec![i("Keyboard Shortcuts", Cmd::Shortcuts)]),

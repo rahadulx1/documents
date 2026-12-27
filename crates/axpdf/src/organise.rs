@@ -48,11 +48,11 @@ impl Main {
     }
 
     /// The chooser rows shared by everything that can go on some pages only.
-    fn where_rows(&self, d: Dialog, cx: &mut Context<Self>) -> Dialog {
+    pub fn where_rows(&self, d: Dialog, cx: &mut Context<Self>) -> Dialog {
         let several = self.tab().is_some_and(|t| !t.chosen.is_empty());
         d.choice("On", &WHERE, several as usize).text("These pages, such as 1-3, 5", "", cx)
     }
-    fn where_of(&self, pick: usize, typed: &str) -> Result<Vec<usize>, String> {
+    pub fn where_of(&self, pick: usize, typed: &str) -> Result<Vec<usize>, String> {
         let n = self.tab().map_or(0, |t| t.layout.pages());
         match pick {
             0 => Ok((0..n).collect()),

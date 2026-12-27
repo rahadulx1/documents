@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "axpdf"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-channel",
  "axpdf_document",
@@ -564,11 +564,13 @@ name = "axpdf_document"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "memmap2",
  "png",
  "reader-core",
  "reader-export",
  "reader-js",
  "reader-ops",
+ "reader-scan",
  "regex",
  "roxmltree",
  "tempfile",

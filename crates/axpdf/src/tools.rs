@@ -16,8 +16,8 @@ use gpui::{prelude::*, *};
 /// A shape being drawn.
 pub struct Draft {
     pub page: usize,
-    tool: Tool,
-    points: Vec<[f64; 2]>,
+    pub tool: Tool,
+    pub points: Vec<[f64; 2]>,
     color: [f64; 3],
     width: f64,
 }
@@ -98,9 +98,10 @@ impl Draft {
                     if i == 0 { path.move_to(p) } else { path.line_to(p) }
                 }
             }
-            Tool::Ink => {
+            Tool::Ink | Tool::Path | Tool::Area => {
                 path.move_to(at(a));
                 self.points[1..].iter().for_each(|p| path.line_to(at(p)));
+                if self.tool == Tool::Area && self.points.len() > 2 { path.line_to(at(a)) }
             }
             _ => {
                 path.move_to(at(a));
@@ -184,7 +185,7 @@ impl Main {
     pub fn author(&self) -> Option<String> {
         Some(self.settings.author.clone()).filter(|a| !a.is_empty())
     }
-    fn markup(&self, shape: Shape) -> Markup {
+    pub fn markup(&self, shape: Shape) -> Markup {
         Markup { shape, color: self.settings.color, width: self.settings.width, author: self.author(), ..Default::default() }
     }
     fn add_markup(&mut self, page: usize, markup: Markup, cx: &mut Context<Self>) {
@@ -240,6 +241,7 @@ impl Main {
         if self.tool == Tool::Note {
             return self.open_card(Card { page, at, what: What::Note }, "", window, cx);
         }
+        if self.tool.measures().is_some() { self.read_scale(page) }
         // The highlighter's yellow would be no use for a line: shapes have a colour of their own.
         self.draft = Some(Draft { page, tool: self.tool, points: vec![at], color: self.settings.color, width: self.settings.width });
     }
@@ -258,10 +260,11 @@ impl Main {
             if d.tool == Tool::Ink {
                 return d.points.push(q);
             }
-            let (a, mut b) = (d.points[0], q);
+            let last = if d.tool.by_points() { d.points.len() - 1 } else { 1 };
+            let (a, mut b) = (d.points[last.saturating_sub(1).min(d.points.len() - 1)], q);
             if straight {
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                b = if matches!(d.tool, Tool::Line | Tool::Arrow) {
+                b = if matches!(d.tool, Tool::Line | Tool::Arrow | Tool::Distance | Tool::Path | Tool::Area | Tool::Calibrate) {
                     let turn = (dy.atan2(dx) / std::f64::consts::FRAC_PI_4).round() * std::f64::consts::FRAC_PI_4;
                     let l = dx.hypot(dy);
                     [a[0] + l * turn.cos(), a[1] + l * turn.sin()]
@@ -270,7 +273,7 @@ impl Main {
                     [a[0] + side.copysign(dx), a[1] + side.copysign(dy)]
                 };
             }
-            d.points.truncate(1);
+            d.points.truncate(last);
             d.points.push(b);
         } else if let Some((page, p)) = self.page_point(at)
             && let Some(k) = self.tab_mut().and_then(|t| t.picked.as_mut()).filter(|k| k.page == page && !k.annot.text_mark())
@@ -289,6 +292,16 @@ impl Main {
                     r = [a[0], a[1], a[0] + 200.0, a[1] + 40.0];
                 }
                 return self.open_card(Card { page: d.page, at: [r[0], r[3]], what: What::Box(r) }, "", window, cx);
+            }
+            if matches!(d.tool, Tool::Distance | Tool::Calibrate) {
+                let (a, b) = (d.points[0], *d.points.last().expect("one at least"));
+                let far = (a[0] - b[0]).hypot(a[1] - b[1]);
+                match crate::measure::shape_of(d.tool, &d.points).filter(|_| far > 3.0) {
+                    Some(_) if d.tool == Tool::Calibrate => self.ask_known(d.page, far, window, cx),
+                    Some(s) => self.add_measure(d.tool, d.page, s, cx),
+                    None => {}
+                }
+                return;
             }
             if d.tool == Tool::Crop {
                 let r = corners(d.points[0], *d.points.last().expect("one at least"));

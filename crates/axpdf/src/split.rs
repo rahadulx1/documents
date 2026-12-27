@@ -23,6 +23,18 @@ impl Main {
         };
     }
 
+    /// Show tab `id` there, at a place on a page of it.
+    pub fn split_to(&mut self, id: u64, at: Option<(usize, [f64; 4])>) {
+        let had = self.split.take();
+        let same = had.as_ref().is_some_and(|s| s.tab == id);
+        let mut s = Split { tab: id, y: had.as_ref().filter(|_| same).map_or(0.0, |s| s.y), bounds: had.map_or(Bounds { origin: Point::default(), size: size(px(500.), px(600.)) }, |s| s.bounds) };
+        if let (Some((page, r)), Some((l, z))) = (at, self.split_layout(&s)) {
+            let p = l.place(page, z, f32::from(s.bounds.size.width) as f64);
+            s.y = ((p.y + r[1] * z - f32::from(s.bounds.size.height) as f64 / 3.0) / z).max(0.0);
+        }
+        self.split = Some(s);
+    }
+
     /// A page fills the width there, one after another.
     fn split_layout(&self, s: &Split) -> Option<(Layout, f64)> {
         let t = self.tabs.iter().find(|t| t.id == s.tab)?;
@@ -70,7 +82,7 @@ impl Main {
         let Some(doc) = self.tabs.iter().find(|t| t.id == s.tab).and_then(|t| Some(t.snap.as_ref()?.doc.clone())) else { return };
         let (w, h) = (f32::from(b.size.width) as f64, f32::from(b.size.height) as f64);
         s.y = s.y.clamp(0.0, ((l.height(z) - h) / z).max(0.0));
-        let y = s.y * z;
+        let (y, tab) = (s.y * z, s.tab);
         let theme = self.page_theme();
         let mut jobs = std::mem::take(&mut self.thumbs);
         window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
@@ -78,6 +90,7 @@ impl Main {
                 let mut r = l.place(p, z, w.max(l.width(z)));
                 r.y -= y;
                 self.tiles.page(&doc, p, r, b.origin, b, z, theme, window, &mut jobs);
+                self.paint_diff(tab, p, &|q| Bounds::from_corners(b.origin + point(px((r.x + q[0] * z) as f32), px((r.y + q[1] * z) as f32)), b.origin + point(px((r.x + q[2] * z) as f32), px((r.y + q[3] * z) as f32))), window);
             }
         });
         self.thumbs = jobs;

@@ -70,6 +70,8 @@ pub struct Tab {
     pub comments: Option<Arc<Vec<crate::tools::Line>>>,
     pub gathering: bool,
     pub busy: Option<&'static str>,
+    /// The scale of drawings on pages, for those asked about.
+    pub scales: HashMap<usize, axpdf_document::core::measure::Scale>,
     /// Pages chosen in the page list, and where a Shift-click counts from.
     pub chosen: std::collections::BTreeSet<usize>,
     pub chosen_from: Option<usize>,
@@ -120,6 +122,9 @@ pub struct Main {
     pub grid: bool,
     pub grid_width: Pixels,
     pub split: Option<crate::split::Split>,
+    pub task: Option<crate::task::Task>,
+    pub diff: Option<crate::compare::Diff>,
+    pub waiting: Option<crate::compare::Waiting>,
     pub rescue: crate::rescue::Rescue,
     pub _subs: Vec<Subscription>,
 }
@@ -182,7 +187,7 @@ impl Main {
         window.on_window_should_close(cx, move |w, cx| this.update(cx, |m, cx| m.may_quit(w, cx)).unwrap_or(true));
         let settings = Settings::load();
         let colors = Colors::of(settings.mode, window);
-        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
+        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, task: None, diff: None, waiting: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -254,7 +259,7 @@ impl Main {
         let tab = Tab {
             id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread)),
             zoom: seen.as_ref().map_or(1.0, |s| s.zoom.clamp(MIN_ZOOM, MAX_ZOOM)), fit: seen.as_ref().map_or(Fit::Width, |s| s.fit), x: 0.0, y: 0.0,
-            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), form: Default::default(), marks: vec![], signed: None, picked: None, comments: None, gathering: false, busy: None, chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
+            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), form: Default::default(), marks: vec![], signed: None, picked: None, comments: None, gathering: false, busy: None, scales: HashMap::new(), chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
         };
         self.tabs.push(tab);
         self.at = self.tabs.len() - 1;
@@ -271,6 +276,7 @@ impl Main {
                 let doc = snap.doc.clone();
                 tab.snap = Some(snap);
                 self.read_outline(id, doc, cx);
+                self.opened_to_compare(id, cx);
             }
             Err(OpenError::Password { wrong }) => {
                 let Some(path) = tab.path.clone() else { return };
@@ -420,6 +426,8 @@ impl Main {
             self.leave_tab();
         }
         let t = self.tabs.remove(i);
+        self.stop_task_of(t.id);
+        self.diff.take_if(|d| d.old == t.id || d.new == t.id);
         if let Some(s) = &t.snap {
             self.tiles.forget(s.doc.id());
         }
@@ -434,6 +442,10 @@ impl Main {
     pub fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.keep_typing(window, cx);
         self.keep_filling(window, cx);
+        if self.task_runs(cx) {
+            self.quitting = false;
+            return false;
+        }
         match self.tabs.iter().position(|t| t.busy.is_some() || t.snap.as_ref().is_some_and(|s| s.modified)) {
             Some(i) if self.tabs[i].busy.is_some() => {
                 self.say("Still working. The window can close when it's done.", false, cx);
@@ -461,9 +473,16 @@ impl Main {
     /// Change the current document on its thread, then show the result. `changed` says which
     /// pages look different, so the others keep their pictures.
     pub fn edit(&mut self, changed: Changed, f: impl FnOnce(&mut Session) -> Done<()> + Send + 'static, cx: &mut Context<Self>) {
+        if let Some(id) = self.tab().map(|t| t.id) {
+            self.edit_tab(id, changed, f, cx);
+        }
+    }
+    pub fn edit_tab(&mut self, id: u64, changed: Changed, f: impl FnOnce(&mut Session) -> Done<()> + Send + 'static, cx: &mut Context<Self>) {
+        if self.held_by_task(id, cx) {
+            return;
+        }
         let (post, dir) = (self.post.clone(), self.rescue.dir.clone());
-        let Some(t) = self.tab_mut() else { return };
-        let id = t.id;
+        let Some(t) = self.by_id(id) else { return };
         t.busy.get_or_insert("Working");
         t.handle.send(move |s| {
             let r = guarded(|| s.as_one(f));
@@ -485,6 +504,10 @@ impl Main {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         let t = &mut self.tabs[i];
         t.busy = None;
+        if snap.changed != Changed::Nothing {
+            t.scales.clear();
+            self.diff.take_if(|d| d.old == id || d.new == id);
+        }
         let whole = snap.changed == Changed::All;
         let mut all = if whole { vec![] } else { t.layout.sizes().to_vec() };
         if whole || sizes.iter().any(|(p, s)| all.get(*p) != Some(s)) {
@@ -735,6 +758,8 @@ impl Main {
         }
         if self.dialog.is_some() {
             if matches!(c, Cmd::NextField | Cmd::PreviousField) { self.next_row(c == Cmd::PreviousField, window, cx) }
+            // Enter presses a dialog's main button. In its text fields the field does that itself.
+            if c == Cmd::FinishShape { return self.press(0, window, cx) }
             if c == Cmd::Escape {
                 self.quitting = false;
                 self.close_dialog(window, cx);
@@ -808,6 +833,10 @@ impl Main {
             }
             Cmd::SplitView => {
                 self.toggle_split();
+                return cx.notify();
+            }
+            Cmd::NewBlank | Cmd::NewFromPictures | Cmd::NewFromClipboard | Cmd::Scan => {
+                self.convert_command(c, window, cx);
                 return cx.notify();
             }
             Cmd::Close => return self.close_tab(self.at, window, cx),
@@ -900,6 +929,7 @@ impl Main {
                 }
                 window.focus(&self.focus, cx);
             }
+            c if self.convert_command(c, window, cx) || self.compare_command(c, window, cx) || self.measure_command(c, window, cx) => {}
             c if self.edit_command(c, window, cx) => {}
             c if self.form_command(c, window, cx) || self.protect_command(c, window, cx) => {}
             c => drop(self.organise(c, window, cx) || self.share_comments(c, window, cx)),
@@ -1046,7 +1076,11 @@ impl Render for Main {
             .child(div().flex_1().min_h_0().flex()
                 .children(if window.is_fullscreen() { None } else { self.side_view(c, window, cx) })
                 .children(self.split_view(c, cx))
-                .child(if self.grid && self.tab().is_some_and(|t| t.snap.is_some()) { self.page_grid(c, cx) } else { self.page_view(c, window, cx) }))
+                .child(div().flex_1().min_w_0().h_full().flex().flex_col()
+                    // Named as the document beside it is, so that both start at one height.
+                    .when(self.split.is_some(), |d| d.children(self.tab().map(|t| div().h(px(28.)).flex_none().flex().items_center().px_3().bg(c.surface).border_b_1().border_color(c.line)
+                        .child(div().flex_1().truncate().child(t.name.clone())))))
+                    .child(div().flex_1().min_h_0().flex().child(if self.grid && self.tab().is_some_and(|t| t.snap.is_some()) { self.page_grid(c, cx) } else { self.page_view(c, window, cx) }))))
             .child(self.status_bar(c, cx))
             .children(self.toast.clone().map(|(t, bad, _)| div().absolute().bottom(px(44.)).left_0().right_0().flex().justify_center()
                 .child(div().px_4().py_2().max_w(px(560.)).rounded_lg().shadow_lg().bg(if bad { c.danger } else { c.text }).text_color(c.surface).child(t))))

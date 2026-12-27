@@ -187,6 +187,7 @@ impl Main {
                 let r = t.layout.place(p, zoom, wide);
                 let place = |q: [f64; 4]| Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32)));
                 self.paint_marks(p, &place, c, window);
+                self.paint_diff(t.id, p, &place, window);
                 if self.tool != Tool::Form { self.paint_fields(p, &place, c, window) }
             });
         }
@@ -248,6 +249,9 @@ impl Main {
             Tool::AddText => if self.on_page(page, p) { self.start_text(page, p, "", window, cx) },
             Tool::Select | Tool::Hand if self.field_down(page, p, window, cx) => {}
             Tool::Hand => self.start_pan(e.position),
+            Tool::Path | Tool::Area => if self.on_page(page, p) || self.draft.is_some() {
+                self.add_point(page, [p.x as f64, p.y as f64], e.click_count > 1, window, cx);
+            },
             Tool::Stamp => self.place_stamp(page, [p.x as f64, p.y as f64], cx),
             Tool::Sign => self.place_signature(page, [p.x as f64, p.y as f64], cx),
             Tool::Redact if self.unmark(page, [p.x as f64, p.y as f64]) => {}
@@ -311,6 +315,9 @@ impl Main {
             // Released outside the window.
             if self.drag.is_some() {
                 self.up(window, cx);
+            }
+            if self.tool.by_points() && self.draft.is_some() {
+                self.move_draft(e.position, e.modifiers.shift);
             }
             return cx.notify();
         }
@@ -424,7 +431,8 @@ impl Main {
         let b = |id: &'static str, i: &'static str, cmd: Cmd| div().id(id).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon(i, 14., c.text))
             .on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(cmd)), cx));
         let bar = div().h(px(28.)).flex_none().flex().items_center().gap_2().px_2().border_t_1().border_color(c.line).bg(c.surface);
-        let Some(t) = self.tab().filter(|t| t.snap.is_some()) else { return bar };
+        let task = self.task_view(c, cx);
+        let Some(t) = self.tab().filter(|t| t.snap.is_some()) else { return bar.children(task) };
         let typing = self.page_field.read(cx).focus.clone();
         let page = (t.page() + 1).to_string();
         let field = self.page_field.clone();
@@ -433,7 +441,8 @@ impl Main {
             .child(div().w(px(52.)).px_1().rounded_sm().border_1().border_color(c.line).bg(c.field).child(self.page_field.clone()))
             .child(format!("of {}", t.layout.pages()))
             .child(b("next", "chevron_right_12", Cmd::Next))
-            .child(div().flex_1().text_color(c.muted).px_3().truncate().children(t.busy.map(|b| format!("{b}…"))))
+            .child(div().flex_1().text_color(c.muted).px_3().truncate().children(self.measuring().or(t.busy.map(|b| format!("{b}…")))))
+            .children(task)
             .children(self.signed_chip(c, cx))
             .child(b("out", "subtract_12", Cmd::ZoomOut))
             .child(div().id("percent").w(px(46.)).text_center().cursor_pointer().child(format!("{:.0}%", t.zoom * 75.0)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(Cmd::ActualSize)), cx)))

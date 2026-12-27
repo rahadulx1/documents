@@ -4,6 +4,7 @@
 use crate::app::Main;
 use crate::commands::{Cmd, Panel, Run, Tool, keys_of};
 use crate::edit::Part;
+use axpdf_document::convert::FileKind;
 use crate::forms::NewField;
 use crate::layout::{Fit, Spread};
 use crate::theme::{Colors, Mode, icon};
@@ -54,6 +55,18 @@ const TABS: &[(&str, &[Group])] = &[
         Group("Password", &[Item("Protect", "lock_closed_32", Cmd::Password), Item("Remove", "ax_unlock", Cmd::RemovePassword)]),
         Group("Sign", &[Item("Place mine", "signature_32", Cmd::PlaceSignature), Item("New", "ax_pencil", Cmd::MySignature), Item("Certificate", "ax_certificate", Cmd::Certificate), Item("Check", "ax_verify", Cmd::CheckSignatures)]),
     ]),
+    ("Convert", &[
+        Group("New document", &[Item("Blank", "ax_page_add", Cmd::NewBlank), Item("Pictures", "image_32", Cmd::NewFromPictures), Item("Clipboard", "clipboard_paste_16", Cmd::NewFromClipboard), Item("Scan", "ax_scanner", Cmd::Scan)]),
+        Group("Scanned pages", &[Item("Recognise", "ax_recognise", Cmd::Recognise), Item("Straighten", "ax_straighten", Cmd::Straighten)]),
+        Group("Export", &[Item("Word", "ax_word", Cmd::Export(FileKind::Word)), Item("Excel", "table_32", Cmd::Export(FileKind::Excel)), Item("Text", "document_text_32", Cmd::Export(FileKind::Text)), Item("Markdown", "ax_markdown", Cmd::Export(FileKind::Markdown)), Item("As pictures", "ax_pictures_out", Cmd::ExportPictures)]),
+        Group("Size", &[Item("Smaller", "ax_compress", Cmd::MakeSmaller)]),
+        Group("Compare", &[Item("Compare", "ax_compare", Cmd::Compare)]),
+    ]),
+    ("Measure", &[
+        Group("Measure", &[Item("Distance", "ax_distance", Cmd::Use(Tool::Distance)), Item("Path", "ax_path", Cmd::Use(Tool::Path)), Item("Area", "ax_area", Cmd::Use(Tool::Area))]),
+        Group("Scale", &[Item("Set scale", "ax_scale", Cmd::SetScale), Item("Known\nlength", "ax_known", Cmd::Use(Tool::Calibrate))]),
+        Group("List", &[Item("Save list", "arrow_export_24", Cmd::SaveMeasures)]),
+    ]),
     ("View", &[
         Group("Pages", &[Item("One", "document_one_page_32", Cmd::Spread(Spread::One)), Item("Two", "layout_column_two_32", Cmd::Spread(Spread::Two)), Item("Book", "book_open_32", Cmd::Spread(Spread::Book))]),
         Group("Go", &[Item("Back", "arrow_undo_16", Cmd::Back), Item("Forward", "arrow_redo_16", Cmd::Forward), Item("First", "arrow_up_16", Cmd::First), Item("Last", "arrow_down_16", Cmd::Last)]),
@@ -86,7 +99,7 @@ impl Main {
         let s = t.and_then(|t| t.snap.as_ref());
         let open = s.is_some();
         match c {
-            Cmd::Open | Cmd::NewWindow | Cmd::Shortcuts | Cmd::Updates | Cmd::About | Cmd::FullScreen => (true, false),
+            Cmd::Open | Cmd::NewWindow | Cmd::Shortcuts | Cmd::Updates | Cmd::About | Cmd::FullScreen | Cmd::NewBlank | Cmd::NewFromPictures | Cmd::NewFromClipboard | Cmd::Scan => (true, false),
             Cmd::SplitView => (open, self.split.is_some()),
             Cmd::Organise => (open, open && self.grid),
             Cmd::ChooseStamp => (open, self.tool == Tool::Stamp),
@@ -134,14 +147,14 @@ impl Main {
                     .bg(if on { c.brand_soft } else { c.surface })
                     .text_color(if can { c.text } else { c.faint })
                     .child(icon(pic, 22., if !can { c.faint } else if on { c.brand } else { c.text })).child(*label)
-                    .tooltip(tip((*label).into(), keys_of(cmd)))
+                    .tooltip(tip(label.replace('\n', " ").into(), keys_of(cmd)))
                     .when(can, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)).active(|s| s.bg(c.press)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(cmd)), cx)))
             }).collect::<Vec<_>>();
             Self::group(title, c).child(div().flex().children(buttons)).child(div().text_center().text_color(c.muted).text_size(px(10.5)).line_height(px(13.)).child(*title))
         }).collect::<Vec<_>>();
         div().flex_none().bg(c.surface).border_b_1().border_color(c.line)
             .child(div().flex().px_2().children(tabs))
-            .child(div().id("band").h(px(82.)).flex().px_1().py_1().overflow_x_scroll().children(groups).when(name == "Comment", |d| d.child(self.palette(c, cx))).when(name == "Edit" && !picture, |d| d.child(self.palette(c, cx))))
+            .child(div().id("band").h(px(82.)).flex().px_1().py_1().overflow_x_scroll().children(groups).when(matches!(name, "Comment" | "Measure"), |d| d.child(self.palette(c, cx))).when(name == "Edit" && !picture, |d| d.child(self.palette(c, cx))))
     }
 
     fn group(_: &str, c: Colors) -> Div {

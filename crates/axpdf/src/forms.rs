@@ -326,7 +326,7 @@ impl Main {
                     .on_click(cx.listener(move |m, _, w, cx| m.pick_option(value.clone(), w, cx)))
             }).collect::<Vec<_>>();
             div().id("options").occlude().absolute().left(px(x as f32)).top(px(top as f32)).min_w(px(w.max(140.0) as f32)).max_h(px(260.)).p_1().rounded_md().bg(c.surface).border_1().border_color(c.line).shadow_lg()
-                .track_focus(&k.focus).flex().flex_col()
+                .track_focus(&k.focus).key_context("Options").flex().flex_col()
                 .on_key_down(cx.listener(|m, e: &KeyDownEvent, w, cx| m.option_key(&e.keystroke.key, w, cx)))
                 .child(div().id("option-rows").flex_1().min_h_0().overflow_y_scroll().children(rows))
                 .when(several, |d| d.child(div().id("options-done").mt_1().py_1().text_center().rounded_md().bg(c.brand).text_color(c.on_brand).cursor_pointer().child("Done").on_click(cx.listener(|m, _, w, cx| m.keep_filling(w, cx)))))

@@ -82,10 +82,7 @@ pub(crate) fn insert(d: &mut EditDoc, at: usize, pages: &[ScanPage]) -> Result<(
     super::images::insert_pages(d, at, pages.len(), |d, i, parent| page(d, &pages[i], parent))
 }
 
-fn page(d: &mut EditDoc, p: &ScanPage, parent: Ref) -> Result<Ref> {
-    if p.width == 0 || p.height == 0 || p.dpi.is_nan() || p.dpi < 1.0 || !p.rotate.is_multiple_of(90) {
-        return Err(invalid("a scanned page needs a size, a resolution and a quarter turn"));
-    }
+fn image_dict(p: &ScanPage) -> Dict {
     let mut im = Dict::new();
     im.set("Type", Obj::name(b"XObject"));
     im.set("Subtype", Obj::name(b"Image"));
@@ -105,6 +102,29 @@ fn page(d: &mut EditDoc, p: &ScanPage, parent: Ref) -> Result<Ref> {
             im.set("DecodeParms", Obj::Dict(parms));
         }
     }
+    im
+}
+
+/// AxPDF: a cleaned scan in place of the one image page `page` draws.
+pub(crate) fn replace(d: &mut EditDoc, page: usize, p: &ScanPage) -> Result<()> {
+    if p.width == 0 || p.height == 0 {
+        return Err(invalid("a scanned page needs a size"));
+    }
+    let res = d.inherited(d.page(page)?, b"Resources").and_then(|r| d.resolve(&r).as_dict().cloned()).unwrap_or_default();
+    let named = d.dget(&res, b"XObject").and_then(|x| x.as_dict().cloned()).unwrap_or_default();
+    let is_image = |r: &Ref| matches!(d.get(*r), Some(Obj::Stream(s)) if s.dict.get(b"Subtype").is_some_and(|t| t.as_name() == Some(b"Image".as_slice())));
+    let mut at: Vec<Ref> = named.0.iter().filter_map(|(_, o)| if let Obj::Ref(r) = o { Some(*r) } else { None }).filter(is_image).collect();
+    at.dedup();
+    let [at] = at[..] else { return Err(invalid("the page isn't one scan")) };
+    d.set(at, Obj::Stream(Box::new(StreamObj { dict: image_dict(p), data: p.data.clone() })));
+    Ok(())
+}
+
+fn page(d: &mut EditDoc, p: &ScanPage, parent: Ref) -> Result<Ref> {
+    if p.width == 0 || p.height == 0 || p.dpi.is_nan() || p.dpi < 1.0 || !p.rotate.is_multiple_of(90) {
+        return Err(invalid("a scanned page needs a size, a resolution and a quarter turn"));
+    }
+    let im = image_dict(p);
     let image = d.add(Obj::Stream(Box::new(StreamObj { dict: im, data: p.data.clone() })));
     let (w, h) = (p.width as f64 * 72.0 / p.dpi as f64, p.height as f64 * 72.0 / p.dpi as f64);
     let fmt = super::images::fmt;

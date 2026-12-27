@@ -3,6 +3,10 @@
 
 mod app;
 mod commands;
+mod compare;
+mod convert;
+mod measure;
+mod task;
 mod dialog;
 mod edit;
 mod field;

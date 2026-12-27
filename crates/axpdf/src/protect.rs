@@ -90,7 +90,7 @@ impl Main {
         let bit = |n: u32| p & (1 << (n - 1)) != 0;
         let (ok, what) = match c {
             Cmd::Print => (bit(3), "printing"),
-            Cmd::Copy | Cmd::Cut | Cmd::SavePicture => (bit(5), "copying"),
+            Cmd::Copy | Cmd::Cut | Cmd::SavePicture | Cmd::Export(_) | Cmd::ExportPictures => (bit(5), "copying"),
             Cmd::UseField | Cmd::ClearForm | Cmd::ImportForm => (bit(9) || bit(6), "filling in its fields"),
             Cmd::ChooseStamp | Cmd::ImportComments | Cmd::MySignature => (bit(6), "comments"),
             Cmd::Use(t) if t.comments() => (bit(6), "comments"),

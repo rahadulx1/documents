@@ -132,7 +132,11 @@ pub fn replace(tmp: &Path, dest: &Path) -> io::Result<()> {
     let f = open_nofollow(tmp)?;
     match std::fs::symlink_metadata(dest) {
         Ok(m) if m.is_file() => {
+            // Windows: done above, and refused through a handle that only reads.
+            #[cfg(not(windows))]
             f.set_permissions(m.permissions())?;
+            #[cfg(windows)]
+            let _ = m;
             if let Ok(from) = open_nofollow(dest) {
                 copy_xattrs(&from, &f);
             }

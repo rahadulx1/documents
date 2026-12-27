@@ -1,8 +1,40 @@
 # Changes
 
+## [0.5.0] - 2026-12-27
+
+Text recognition, converting, comparing and measuring. 0.4.0 was held back by failed tests on Windows, so it was never published; this is the first published preview and has everything listed under 0.4.0, 0.3.0 and 0.2.0 too.
+
+### Scans
+- Recognise text on scanned pages, so they can be searched, selected and copied. It happens on your computer, goes on while you read, and can be stopped and gone on with later: pages already done are not read again.
+- Straighten crooked scans.
+- Scan straight into a new document.
+
+### New documents and export
+- Make a document from blank pages, pictures, or what was copied.
+- Export to Word, Excel, plain text or Markdown, or save pages as pictures.
+- Make a smaller copy, and see how small it gets before saving it.
+
+### Compare
+- Two versions side by side, with a list of what was added, removed or changed: words and comments, or how the pages look. F8 goes to the next difference; the list can be saved.
+
+### Measure
+- Distances, paths and areas, at a scale you set or take from a known length. Measurements are kept in the document as comments, and can be saved as a list.
+
+### Fixed
+- On Windows, saving over the open document failed.
+- Choosing from a form's drop-down list with the arrow keys could turn the page instead.
+
+### Known limits
+- The languages that can be recognised are those the system can read; on Windows they are added in its language settings.
+- On Windows only network scanners are found, not those on a cable.
+- Pictures can be JPEG or PNG.
+- Exported Word files are set to be edited: pages break at other places than in the PDF.
+- A diagram drawn with boxes can be taken for a table when exporting.
+- Recognising a long scan uses 1 to 2 GB of memory while it runs.
+
 ## [0.4.0] - 2026-12-27
 
-Forms, redaction, passwords and signatures. 0.3.0 was held back by a failed test on Windows, so it was never published; this is the first published preview and has everything listed under 0.3.0 and 0.2.0 too.
+Forms, redaction, passwords and signatures. 0.3.0 was held back by a failed test on Windows, so it was never published. Neither was this one: see 0.5.0.
 
 ### Forms
 - Fill in text, tick boxes, radio buttons, drop-downs and lists on the page, with the mouse or with Tab, Space and the arrows.
@@ -39,7 +71,7 @@ Forms, redaction, passwords and signatures. 0.3.0 was held back by a failed test
 
 ## [0.3.0] - 2026-12-27
 
-Editing what is on the page. 0.2.0's Windows installer failed to build, so 0.2.0 was never published; this is the first published preview and has everything listed under it too.
+Editing what is on the page. 0.2.0's Windows installer failed to build, so 0.2.0 was never published. Neither was this one: see 0.5.0.
 
 ### Editing
 - Click any paragraph or line and type in it. Lines break again as you type, what is below makes room, and the rest of the page stays as it is.

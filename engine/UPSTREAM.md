@@ -20,6 +20,8 @@ use, the OCR model list, and the sample files their tests read.
 
 - `crates/ops/src/edit/redact_paths.rs`: cutting a drawing no longer multiplies its pieces with every marked box, and a faulty path without a start no longer stops the redaction.
 - `crates/ops/src/pdf/durable.rs`, `crates/ops/Cargo.toml`: on Windows a save replaces the file in one rename instead of `ReplaceFileW`, which could be cut short with no file left.
+- `crates/ops/src/edit/scan.rs`, `crates/ops/src/edit/ops.rs`: `ReplaceScans` puts a cleaned scan in place of a page's image.
+- `crates/core/src/document.rs`: `forget_ocr`, so recognised words show only once they are in the document.
 
 Lines we change carry a comment starting `AxPDF:`.
 

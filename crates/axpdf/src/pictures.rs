@@ -28,7 +28,7 @@ impl Camera {
             self.cx.run_until_parked();
             let busy = self.window.update(&mut self.cx, |m, w, _| {
                 w.refresh();
-                m.tabs.iter().any(|t| t.busy.is_some() || m.editing() && t.content.parts.is_empty() || matches!(t.state, State::Opening) || t.find.running)
+                m.task.as_ref().is_some_and(|t| !t.pictured()) || m.tabs.iter().any(|t| t.busy.is_some() || m.editing() && t.content.parts.is_empty() || matches!(t.state, State::Opening) || t.find.running)
             }).unwrap();
             self.cx.update_window(self.window.into(), |_, w, cx| w.draw(cx).clear(cx)).unwrap();
             calm = if busy { 0 } else { calm + 1 };
@@ -218,4 +218,45 @@ fn pictures_of_forms_and_protection() {
     c.shoot("certificate");
     c.act(|m, w, cx| { m.close_dialog(w, cx); m.ask_signing(ids, None, w, cx) });
     c.shoot("signing");
+}
+
+#[test]
+fn pictures_of_converting_and_measuring() {
+    let Some((mut c, copy, own)) = camera("convert") else { return };
+    // An older version with other words.
+    let old = own.path().join("older.pdf");
+    let mut s = axpdf_document::Session::open(&copy, None).ok().unwrap();
+    let parts = s.parts(0, &[]).unwrap();
+    for t in parts.text.iter().rev().take(2) {
+        let words = t.text.split(' ').map(|w| if w.len() > 6 { "different" } else { w }).collect::<Vec<_>>().join(" ");
+        s.set_words(0, t, &words).unwrap();
+    }
+    s.save(Some(&old), axpdf_document::SaveKind::Normal).unwrap();
+    c.act(|m, w, cx| { m.settings.mode = Mode::Light; m.open_files(vec![old, copy], w, cx) });
+    c.act(|m, _, cx| { m.ribbon = 6; cx.notify() });
+    for (cmd, name) in [(Cmd::Recognise, "recognise"), (Cmd::Export(axpdf_document::convert::FileKind::Word), "word"), (Cmd::MakeSmaller, "smaller"), (Cmd::NewBlank, "new"), (Cmd::Compare, "ask-compare")] {
+        c.run(cmd);
+        c.shoot(name);
+        c.run(Cmd::Escape);
+    }
+    let (a, b) = c.window.update(&mut c.cx, |m, _, _| (m.tabs[0].id, m.tabs[1].id)).unwrap();
+    c.act(|m, _, cx| m.compare(a, b, true, false, cx));
+    c.shoot("compared");
+    c.act(|m, _, _| m.settings.mode = Mode::Dark);
+    c.run(Cmd::NextDifference);
+    c.shoot("compared-dark");
+    c.run(Cmd::EndCompare);
+    c.act(|m, _, cx| {
+        (m.ribbon, m.settings.mode) = (7, Mode::Light);
+        let far = m.task.is_none();
+        assert!(far);
+        m.start("Recognising text", None, 1000, |go, far| {
+            far.at(412);
+            while !go.is_cancelled() { std::thread::sleep(std::time::Duration::from_millis(5)) }
+            Ok(())
+        }, |_, _: axpdf_document::core::Result<()>, _, _| (), cx);
+        // Pictured while it goes on, which `settle` would wait out.
+        cx.notify();
+    });
+    c.shoot("task");
 }

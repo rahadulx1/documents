@@ -841,6 +841,19 @@ impl Document {
         }
     }
 
+    /// AxPDF: drop what was recognised on `page`: its words were taken to be put in the file, and
+    /// the page is to read as the file has it.
+    pub fn forget_ocr(&self, page: usize) {
+        if self.inner.ocr.lock().unwrap().remove(&page).is_none() {
+            return;
+        }
+        self.inner.text.lock().unwrap().pages.remove(&page);
+        if let Some(a) = self.inner.analysis.lock().unwrap().get_mut(&page) {
+            a.ocr = false;
+        }
+        self.inner.index.invalidate(page);
+    }
+
     fn store_ocr(&self, page: usize, out: OcrPage) -> Arc<OcrPage> {
         let out = Arc::new(out);
         self.inner.ocr.lock().unwrap().insert(page, out.clone());

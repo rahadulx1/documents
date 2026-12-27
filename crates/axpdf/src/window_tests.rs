@@ -32,7 +32,10 @@ struct Win<'a> {
 impl Win<'_> {
     /// Let threads and tasks finish until `done` says so.
     fn until(&mut self, what: &str, done: impl Fn(&Main) -> bool) {
-        for _ in 0..600 {
+        self.within(600, what, done);
+    }
+    fn within(&mut self, tries: usize, what: &str, done: impl Fn(&Main) -> bool) {
+        for _ in 0..tries {
             self.cx.run_until_parked();
             self.cx.refresh().unwrap();
             if self.main.read_with(self.cx, |m, _| done(m)) {
@@ -47,7 +50,7 @@ impl Win<'_> {
         self.idle();
     }
     fn idle(&mut self) {
-        self.until("the work ends", |m| m.tabs.iter().all(|t| t.busy.is_none() && !matches!(t.state, State::Opening)));
+        self.until("the work ends", |m| m.task.is_none() && m.tabs.iter().all(|t| t.busy.is_none() && !matches!(t.state, State::Opening)));
     }
     /// Where a point of a page is in the window.
     fn at(&self, page: usize, x: f64, y: f64) -> Point<Pixels> {
@@ -107,6 +110,8 @@ fn a_document_opens_and_every_command_runs(cx: &mut TestAppContext) {
     for s in [Spread::Two, Spread::Book, Spread::One] {
         w.run(Cmd::Spread(s));
     }
+    // From a known page: whether the layouts above were each drawn decides where they end.
+    w.run(Cmd::First);
     w.run(Cmd::Last);
     assert_eq!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().page()), 2);
     w.run(Cmd::Back);
@@ -483,7 +488,8 @@ fn a_form_is_filled_in_with_the_mouse_and_the_keyboard(cx: &mut TestAppContext) 
     w.until("the name is in, as long as it may be", |m| m.tab().unwrap().form.fields.as_ref().unwrap()[0].value == axpdf_document::ops::edit::forms::Value::Text("Ann Examples".into()));
     w.cx.simulate_keystrokes("space");
     w.idle();
-    w.cx.simulate_keystrokes("tab space down enter");
+    // To the last choice and up from it, or down from the first: the same one of three.
+    w.cx.simulate_keystrokes("tab space home down enter");
     w.idle();
     w.cx.simulate_keystrokes("tab");
     w.cx.simulate_input("On another page");
@@ -589,4 +595,160 @@ fn a_drawn_signature_is_placed(cx: &mut TestAppContext) {
     w.click(p);
     w.until("it's on the page", |m| m.doc().unwrap().annots(0).iter().any(|a| a.subtype == "Stamp"));
     assert!(dir.path().join("signature.json").exists(), "kept for next time");
+}
+
+// ---- Converting, comparing, measuring ----
+
+/// A page that is only a picture of one with these words.
+fn scan_of(dir: &Path, words: &str) -> PathBuf {
+    use axpdf_document::core::{CancelToken, RenderRequest};
+    let made = file(dir, "words.pdf", &[words]);
+    let s = Session::open(&made, None).ok().unwrap();
+    let b = s.document().render_complete(&RenderRequest::page(0, 200.0 / 72.0), &CancelToken::new()).unwrap();
+    let grey: Vec<u8> = b.data.chunks(4).map(|p| p[0]).collect();
+    let mut png = std::io::Cursor::new(vec![]);
+    image::GrayImage::from_raw(b.width as u32, b.height as u32, grey).unwrap().write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let mut s = Session::from_bytes(axpdf_document::convert::from_pictures(vec![("a.png".into(), png.into_inner())], true).unwrap()).unwrap();
+    let path = dir.join("scan.pdf");
+    s.save(Some(&path), SaveKind::Normal).unwrap();
+    path
+}
+
+impl Win<'_> {
+    fn toast(&self) -> String {
+        self.main.read_with(self.cx, |m, _| m.toast.as_ref().map_or(String::new(), |t| t.0.to_string()))
+    }
+    fn press_after(&mut self, choose: impl Fn(&mut Vec<crate::dialog::Row>)) {
+        self.main.update(self.cx, |m, _| choose(&mut m.dialog.as_mut().expect("a dialog").rows));
+        self.cx.dispatch_action(crate::dialog::Press(0));
+        self.cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_scan_is_recognised_and_undone(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scan_of(dir.path(), "Quarterly report for March");
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::Recognise);
+    w.press_after(|_| ());
+    w.until("it begins or is refused", |m| m.task.is_some() || m.toast.is_some());
+    if w.main.read_with(w.cx, |m, _| m.task.is_some()) {
+        // The document is held meanwhile.
+        w.cx.dispatch_action(Run(Cmd::RotateLeft));
+        w.cx.run_until_parked();
+    }
+    // The first use of the system's recogniser can take long.
+    w.within(9000, "it is done", |m| m.task.is_none() && m.tab().unwrap().busy.is_none());
+    if cfg!(windows) && w.toast().contains("couldn't be recognised") { return }
+    let words = |w: &Win| w.main.read_with(w.cx, |m, _| { let t = m.doc().unwrap().text_page(0).unwrap(); t.text_range(0..t.chars.len()) });
+    assert!(words(&w).contains("Quarterly report"), "{} / {}", words(&w), w.toast());
+    let size = w.main.read_with(w.cx, |m, _| m.tab().unwrap().layout.sizes()[0]);
+    assert!(size.w < size.h, "it wasn't turned meanwhile");
+    w.run(Cmd::Undo);
+    assert!(words(&w).trim().is_empty());
+    assert!(!dir.path().join("recognised").exists(), "nothing read is left behind");
+}
+
+#[gpui::test]
+fn work_is_cancelled_and_the_document_stays(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha", "bravo"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    let id = w.main.read_with(w.cx, |m, _| m.tab().unwrap().id);
+    w.main.update(w.cx, |m, cx| m.start("Waiting", Some((id, true)), 0, |c, _| {
+        while !c.is_cancelled() { std::thread::sleep(std::time::Duration::from_millis(2)) }
+        Err::<(), _>(axpdf_document::core::Error::new(axpdf_document::core::ErrorKind::Cancelled, "cancelled"))
+    }, |m, r, _, cx| m.failed("It failed", r.unwrap_err(), cx), cx));
+    // A second is refused, and the window stays open.
+    w.main.update(w.cx, |m, cx| assert!(m.task_runs(cx)));
+    let quit = w.cx.update(|win, cx| w.main.update(cx, |m, cx| m.may_quit(win, cx)));
+    assert!(!quit);
+    w.main.update(w.cx, |m, cx| { m.task.as_ref().unwrap().cancel.cancel(); cx.notify() });
+    w.idle();
+    assert!(w.toast().contains("Stopped"));
+    // Closing the document ends what is done for it.
+    w.main.update(w.cx, |m, cx| m.start("Waiting", Some((id, true)), 0, |c, _| {
+        while !c.is_cancelled() { std::thread::sleep(std::time::Duration::from_millis(2)) }
+        Ok(())
+    }, |_, _: axpdf_document::core::Result<()>, _, _| (), cx));
+    w.run(Cmd::Close);
+    assert!(w.main.read_with(w.cx, |m, _| m.tabs.is_empty()));
+}
+
+#[gpui::test]
+fn two_versions_are_compared_side_by_side(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let a = file(dir.path(), "old.pdf", &["The price is 40 euros", "The same words here"]);
+    let b = file(dir.path(), "new.pdf", &["The price is 55 euros", "The same words here"]);
+    let mut w = open(cx, dir.path(), vec![a, b]);
+    w.run(Cmd::Compare);
+    w.press_after(|_| ());
+    w.idle();
+    assert!(w.main.read_with(w.cx, |m, _| m.comparing().is_some() && m.split.is_some() && m.panel == Panel::Differences), "{}", w.toast());
+    w.run(Cmd::NextDifference);
+    // A change to either makes the list out of date.
+    w.run(Cmd::RotateLeft);
+    assert!(w.main.read_with(w.cx, |m, _| m.diff.is_none()));
+    // Documents that are the same.
+    w.run(Cmd::Undo);
+    let (id, n) = w.main.read_with(w.cx, |m, _| (m.tab().unwrap().id, m.tabs.len()));
+    w.main.update(w.cx, |m, cx| m.compare(id, id, true, true, cx));
+    w.idle();
+    assert!(w.toast().contains("the same") && n == 2, "{}", w.toast());
+}
+
+#[gpui::test]
+fn sizes_are_measured_at_a_scale(cx: &mut TestAppContext) {
+    use crate::dialog::Row;
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["plan"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::FitPage);
+    w.run(Cmd::SetScale);
+    w.press_after(|r| {
+        if let Row::Choice(_, _, at) = &mut r[2] { *at = 8 }
+        if let Row::Choice(_, _, at) = &mut r[4] { *at = 2 }
+    });
+    w.idle();
+    w.run(Cmd::Use(Tool::Distance));
+    let (a, b) = (w.at(0, 100.0, 300.0), w.at(0, 244.0, 300.0));
+    w.drag(a, b);
+    let said = |w: &Win| w.main.read_with(w.cx, |m, _| m.doc().unwrap().annots(0).iter().filter_map(|a| a.contents.clone()).collect::<Vec<_>>());
+    // Two inches of paper at 1:100.
+    assert!(said(&w)[0].starts_with("5.0"), "{:?}", said(&w));
+    w.run(Cmd::Use(Tool::Area));
+    for (x, y) in [(100.0, 400.0), (244.0, 400.0), (244.0, 544.0), (100.0, 544.0)] {
+        let p = w.at(0, x, y);
+        w.cx.simulate_mouse_move(p, None, Modifiers::default());
+        w.cx.simulate_click(p, Modifiers::default());
+    }
+    assert!(w.main.read_with(w.cx, |m, _| m.measuring()).is_some_and(|t| t.contains("double-click")));
+    w.cx.simulate_keystrokes("enter");
+    w.idle();
+    assert!(said(&w).iter().any(|s| s.contains("25.")), "{:?}", said(&w));
+    // From a known length: the same line is really 10 m.
+    w.run(Cmd::Use(Tool::Calibrate));
+    let (a, b) = (w.at(0, 100.0, 300.0), w.at(0, 244.0, 300.0));
+    w.drag(a, b);
+    w.main.update(w.cx, |m, cx| if let Row::Text(_, f) = &m.dialog.as_ref().unwrap().rows[1] { f.clone().update(cx, |f, cx| f.set("10", cx)) });
+    w.press_after(|_| ());
+    w.idle();
+    assert!(said(&w).iter().any(|s| s.starts_with("10")), "{:?}", said(&w));
+}
+
+#[gpui::test]
+fn new_documents_are_made(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = open(cx, dir.path(), vec![]);
+    w.run(Cmd::NewBlank);
+    w.main.update(w.cx, |m, cx| if let crate::dialog::Row::Text(_, f) = &m.dialog.as_ref().unwrap().rows[2] { f.clone().update(cx, |f, cx| f.set("3", cx)) });
+    w.press_after(|_| ());
+    w.idle();
+    assert!(w.main.read_with(w.cx, |m, _| { let t = m.tab().unwrap(); t.layout.pages() == 3 && t.snap.as_ref().unwrap().modified && t.path.is_none() }));
+    w.run(Cmd::MakeSmaller);
+    // Enter presses the main button of a dialog without text to type.
+    w.cx.simulate_keystrokes("enter");
+    w.idle();
+    assert!(w.main.read_with(w.cx, |m, _| m.dialog.is_some() || m.toast.is_some()));
 }

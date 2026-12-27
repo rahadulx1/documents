@@ -39,9 +39,10 @@ impl Main {
         self.tab()?.snap.as_ref()?;
         let has_layers = self.doc().is_some_and(|d| d.has_layers());
         let finding = self.tab().is_some_and(|t| t.find.open);
-        let kinds = [(Panel::Pages, "document_one_page_32", "Pages"), (Panel::Bookmarks, "book_open_32", "Bookmarks"), (Panel::Comments, "comment_multiple_32", "Comments"), (Panel::Layers, "layer_24", "Layers"), (Panel::Attachments, "link_32", "Attachments")];
+        let compared = self.comparing().is_some();
+        let kinds = [(Panel::Pages, "document_one_page_32", "Pages"), (Panel::Bookmarks, "book_open_32", "Bookmarks"), (Panel::Comments, "comment_multiple_32", "Comments"), (Panel::Layers, "layer_24", "Layers"), (Panel::Attachments, "link_32", "Attachments"), (Panel::Differences, "ax_compare", "Differences")];
         let rail = div().w(px(44.)).flex_none().h_full().flex().flex_col().items_center().gap_1().py_2().bg(c.surface).border_r_1().border_color(c.line)
-            .children(kinds.iter().filter(|k| k.0 != Panel::Layers || has_layers).map(|(p, i, name)| {
+            .children(kinds.iter().filter(|k| k.0 != Panel::Layers || has_layers).filter(|k| k.0 != Panel::Differences || compared).map(|(p, i, name)| {
                 let on = self.settings.sidebar && self.panel == *p && !finding;
                 let p = *p;
                 div().id(*name).p_2().rounded_md().cursor_pointer().bg(if on { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover)).child(icon(i, 20., if on { c.brand } else { c.text }))
@@ -60,6 +61,7 @@ impl Main {
                     Panel::Comments => ("Comments", self.comments(c, cx)),
                     Panel::Layers => ("Layers", self.layers(c, cx)),
                     Panel::Attachments => ("Attachments", self.attachments(c, cx)),
+                    Panel::Differences => ("Differences", self.differences(c, cx)),
                 }
             };
             Some(div().w(px(WIDTH)).flex_none().h_full().flex().flex_col().bg(c.surface).border_r_1().border_color(c.line)

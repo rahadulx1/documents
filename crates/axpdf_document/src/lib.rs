@@ -3,6 +3,7 @@
 //! window draws snapshots and never waits for the session.
 
 pub mod content;
+pub mod convert;
 pub mod forms;
 mod marks;
 pub mod protect;
