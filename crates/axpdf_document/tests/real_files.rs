@@ -1,8 +1,11 @@
 //! Edits on real files, everything outside each compared before and after:
 //!
 //!   AXPDF_REAL=<folder of PDFs> [AXPDF_BAD=<folder for pictures>] cargo test -p axpdf_document --test real_files -- --nocapture
+//!
+//! `whole` instead writes each file anew in every way there is and compares what its pages show
+//! (`AXPDF_EVERY=<n>`: only each nth file, `AXPDF_FROM=<n>`: from that one).
 
-use axpdf_document::Session;
+use axpdf_document::{SaveKind, Session};
 use axpdf_document::content::{Parts, TextPart};
 use axpdf_document::core::{CancelToken, Document, RenderRequest};
 use axpdf_document::ops::edit::text::TextTarget;
@@ -168,4 +171,92 @@ fn edits_leave_the_rest_alone() {
     println!("good {}  refused {}  bad {}", t.good, t.refused.len(), t.bad.len());
     t.refused.iter().for_each(|r| println!("  refused {r}"));
     t.bad.iter().enumerate().for_each(|(i, r)| println!("  bad {i:03} {r}"));
+}
+
+fn keep_picture(name: &str, p: &(usize, usize, Vec<u8>)) {
+    let Some(dir) = std::env::var_os("AXPDF_BAD") else { return };
+    let f = std::fs::File::create(PathBuf::from(&dir).join(name)).unwrap();
+    let mut e = png::Encoder::new(f, p.0 as u32, p.1 as u32);
+    e.set_color(png::ColorType::Rgba);
+    e.write_header().unwrap().write_image_data(&p.2).unwrap();
+}
+
+/// What a page shows and says, and how many links, fields and comments are on it.
+type Seen = ((usize, usize, Vec<u8>), String, usize);
+fn see(d: &Document, page: usize) -> Option<Seen> {
+    let b = d.render(&RenderRequest::page(page, 1.0), &CancelToken::new()).ok()?;
+    let words = d.text_page(page).map(|t| t.chars.iter().map(|c| c.c).filter(|c| !c.is_whitespace()).collect()).unwrap_or_default();
+    Some(((b.width as usize, b.height as usize, b.data), words, d.annots(page).len()))
+}
+
+fn rewrite(path: &Path, dir: &Path, bad: &Mutex<Vec<String>>, good: &AtomicUsize, refused: &Mutex<Vec<String>>) {
+    use axpdf_document::ops::edit::{EncryptOptions, Op};
+    let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+    let Ok(mut first) = Session::open(path, None) else { return };
+    if first.editor().is_err() {
+        return;
+    }
+    let pages = first.document().page_count().min(3);
+    let was: Vec<_> = (0..pages).map(|p| see(first.document(), p)).collect();
+    let lock = || EncryptOptions { user_password: "open".into(), owner_password: "change".into(), print: true, print_high_quality: true, modify: true, copy: true, annotate: true, fill_forms: true, accessibility: true, assemble: true, encrypt_metadata: true };
+    let to = dir.join(format!("{name}.pdf"));
+    for how in ["flatten", "smaller", "lock", "unlock", "turn", "move"] {
+        let Ok(mut s) = Session::open(path, None) else { return };
+        let mut order: Vec<usize> = (0..pages).collect();
+        let done = match how {
+            "flatten" => if s.fields().map_or(true, |f| f.is_empty()) { continue } else { s.apply(Op::FlattenForm { pages: None }).and_then(|_| s.save(Some(&to), SaveKind::Normal)) },
+            "smaller" => s.save(Some(&to), SaveKind::Compact),
+            "lock" => s.save(Some(&to), SaveKind::Encrypt(lock())),
+            // What "lock" wrote.
+            "unlock" => match Session::open(&to, Some("open")) { Ok(mut l) => l.save(None, SaveKind::Unprotect), Err(_) => continue },
+            "turn" => s.apply(Op::Rotate { pages: vec![0], degrees: 90, absolute: false }).and_then(|_| s.apply(Op::Rotate { pages: vec![0], degrees: 270, absolute: false })).and_then(|_| s.save(Some(&to), SaveKind::Normal)),
+            _ => {
+                if s.document().page_count() < 2 { continue }
+                order.swap(0, 1);
+                s.move_pages(&[0], 2).and_then(|_| s.save(Some(&to), SaveKind::Normal))
+            }
+        };
+        if let Err(e) = done {
+            refused.lock().unwrap().push(format!("{name} {how}: {}", e.message));
+            let _ = std::fs::remove_file(&to);
+            continue;
+        }
+        let Ok(now) = Session::open(&to, None).or_else(|_| Session::open(&to, Some("open"))) else { bad.lock().unwrap().push(format!("{name} {how}: doesn't open again")); continue };
+        for (at, from) in order.iter().enumerate() {
+            let (Some(a), b) = (&was[*from], see(now.document(), at)) else { continue };
+            let Some(b) = b else { bad.lock().unwrap().push(format!("{name} {how} page {from}: not drawn any more")); continue };
+            let (off, place) = differ(&a.0, &b.0, &[]);
+            let mut wrong = vec![];
+            if off > 60 { wrong.push(format!("{off} pixels differ, within {place:?}")) }
+            // (What was typed into a form joins the page's words when flattened.)
+            if how != "flatten" && a.1 != b.1 { wrong.push(format!("words: {} letters, {} now", a.1.chars().count(), b.1.chars().count())) }
+            if how != "flatten" && a.2 != b.2 { wrong.push(format!("links, fields and comments: {}, {} now", a.2, b.2)) }
+            if wrong.is_empty() { good.fetch_add(1, Ordering::Relaxed); continue }
+            let mut l = bad.lock().unwrap();
+            keep_picture(&format!("w{:03}-a.png", l.len()), &a.0);
+            keep_picture(&format!("w{:03}-b.png", l.len()), &b.0);
+            l.push(format!("{name} {how} page {from}: {}", wrong.join("; ")));
+        }
+    }
+}
+
+#[test]
+fn whole_files_written_anew_look_the_same() {
+    let Some(dir) = std::env::var_os("AXPDF_REAL") else { return };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "pdf") && p.metadata().is_ok_and(|m| m.len() < 4 << 20)).collect();
+    files.sort();
+    let files: Vec<PathBuf> = files.into_iter().skip(most(0, "AXPDF_FROM")).step_by(most(1, "AXPDF_EVERY")).collect();
+    let tmp = tempfile::tempdir().unwrap();
+    let (next, good, bad, refused) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(vec![]), Mutex::new(vec![]));
+    std::thread::scope(|sc| for _ in 0..4 {
+        sc.spawn(|| while let Some(f) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rewrite(f, tmp.path(), &bad, &good, &refused))).is_err() {
+                bad.lock().unwrap().push(format!("{}: PANIC", f.display()));
+            }
+        });
+    });
+    let (bad, refused) = (bad.into_inner().unwrap(), refused.into_inner().unwrap());
+    println!("{} files, pages good {}  refused {}  bad {}", files.len(), good.into_inner(), refused.len(), bad.len());
+    refused.iter().for_each(|r| println!("  refused {r}"));
+    bad.iter().enumerate().for_each(|(i, r)| println!("  bad {i:03} {r}"));
 }
