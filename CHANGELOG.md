@@ -30,7 +30,7 @@ Text recognition, converting, comparing and measuring. 0.4.0 was held back by fa
 - Pictures can be JPEG or PNG.
 - Exported Word files are set to be edited: pages break at other places than in the PDF.
 - A diagram drawn with boxes can be taken for a table when exporting.
-- Recognising a long scan uses 1 to 2 GB of memory while it runs.
+- Recognising text needs about 450 MB of memory on a Mac while it runs, however long the document is.
 
 ## [0.4.0] - 2026-12-27
 

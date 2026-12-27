@@ -4,7 +4,8 @@ A fast PDF reader and editor for Windows and Mac. Documents stay on your
 computer: AxPDF never goes online by itself.
 
 **This is a preview.** See [CHANGELOG.md](CHANGELOG.md) for what works and what
-is still to come.
+is still to come, [limitations](docs/limitations.md) for what it can't do, and
+[shortcuts](docs/shortcuts.md) for the keys.
 
 ## Install
 

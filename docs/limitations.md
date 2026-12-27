@@ -1,0 +1,45 @@
+# What AxPDF can't do yet
+
+Everything known that is missing or works differently than you might expect.
+
+## Editing
+
+- Font, size and colour apply to a whole paragraph or line, not to some words of it.
+- Newly set text can't be stretched to both edges. Existing justified paragraphs stay justified when you type in them.
+- Text that grows makes room among other text, but a drawn frame around it doesn't grow.
+- Short lines under one another, such as a list, may be taken for one paragraph. Split them with *Split*.
+- Only shapes can be brought forward or back. Shapes inside a repeated part of the page can't be changed.
+- Some text can't be changed safely, for instance where fonts are damaged. AxPDF then says so and leaves the page alone.
+- Text is edited in languages written with Latin letters. Others are shown, searched and copied.
+- Links to other files can't be made.
+
+## Forms
+
+- Buttons and custom scripts don't run. The usual sums and checks do.
+- Forms made with Adobe LiveCycle (XFA) aren't supported.
+
+## Redaction, passwords and signatures
+
+- Marks for redaction aren't kept in the file: apply them before you close it.
+- Files attached to a document aren't searched when redacting. You are told they are there.
+- Hidden layers are listed but can't be removed.
+- A signed document can't be saved over with changes its signature doesn't allow. Save a copy instead.
+- When a document opened without its permissions password has to be written new, that password is lost.
+- A certificate you made yourself is shown as not confirmed, because nobody else vouches for it.
+
+## Scans, converting and comparing
+
+- The languages that can be recognised are those the system can read. On Windows they are added in Settings, under the language's options.
+- On Windows only network scanners are found, not those on a cable.
+- New documents are made from JPEG and PNG pictures only.
+- Exported Word files are set to be edited: pages break at other places than in the PDF.
+- A diagram drawn with boxes can be taken for a table when exporting.
+- PowerPoint, HTML and RTF files can't be exported, and Office files can't be opened.
+
+## Saving
+
+- After undoing back past a save that changed text, a crash before the next save loses what was changed since that save.
+
+## Installing
+
+- The apps aren't signed with a paid certificate, so Windows and macOS warn the first time. The README says how to go on.

@@ -291,8 +291,11 @@ pub fn key(keys: &str, action: impl Action, context: &str, cx: &App) -> KeyBindi
 
 /// A command's keys as this system writes them.
 pub fn keys_of(c: Cmd) -> Option<String> {
-    let (k, _) = KEYS.iter().find(|k| k.1 == c)?;
-    let mac = cfg!(target_os = "macos");
+    KEYS.iter().find(|k| k.1 == c).map(|(k, _)| written(k, cfg!(target_os = "macos")))
+}
+
+/// Keys as a Mac writes them, or Windows.
+fn written(k: &str, mac: bool) -> String {
     let mut out = String::new();
     // "secondary--" ends in the minus key itself.
     let (mods, key) = match k.strip_suffix("--") {
@@ -319,7 +322,28 @@ pub fn keys_of(c: Cmd) -> Option<String> {
         k if k.len() == 1 || k.starts_with('f') => k.to_uppercase(),
         k => k[..1].to_uppercase() + &k[1..],
     });
-    Some(out)
+    out
+}
+
+/// docs/shortcuts.md says what the keys do. `AXPDF_WRITE=1` brings it up to date.
+#[core::prelude::v1::test]
+fn the_list_of_shortcuts_is_up_to_date() {
+    let mut seen: Vec<(Cmd, Vec<&str>)> = vec![];
+    for (k, c) in KEYS {
+        match seen.iter_mut().find(|s| s.0 == *c) {
+            Some(s) => s.1.push(k),
+            None => seen.push((*c, vec![k])),
+        }
+    }
+    let mut text = String::from("# Keyboard shortcuts\n\nThe same on both systems, with ⌘ on a Mac where Windows has Ctrl. F1 shows this list in\nAxPDF. On most Mac keyboards the F keys need fn held down too.\n\n| | Windows | Mac |\n|---|---|---|\n");
+    for (c, keys) in &seen {
+        assert!(!name_of(*c).is_empty(), "{keys:?} does something without a name");
+        let on = |mac| keys.iter().map(|k| written(k, mac)).collect::<Vec<_>>().join(" or ");
+        text += &format!("| {} | {} | {} |\n", name_of(*c), on(false), on(true));
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/shortcuts.md");
+    if std::env::var_os("AXPDF_WRITE").is_some() { std::fs::write(path, &text).unwrap() }
+    assert!(std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n") == text, "run this test with AXPDF_WRITE=1");
 }
 
 /// What a command is called in the list of shortcuts.
@@ -333,7 +357,7 @@ pub fn name_of(c: Cmd) -> &'static str {
         Cmd::ZoomIn => "Zoom in", Cmd::ZoomOut => "Zoom out", Cmd::ActualSize => "Actual size", Cmd::FitPage => "Fit page", Cmd::FitWidth => "Fit width",
         Cmd::Sidebar => "Sidebar", Cmd::NextTab => "Next document", Cmd::PreviousTab => "Previous document", Cmd::Properties => "Document properties",
         Cmd::AddBookmark => "Add bookmark", Cmd::RotateLeft => "Turn page left", Cmd::RotateRight => "Turn page right",
-        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "This list", Cmd::Escape => "Cancel", Cmd::NextField => "Next form field", Cmd::PreviousField => "Previous form field", Cmd::UseField => "Tick or open the form field, or next page",
+        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "Keyboard shortcuts", Cmd::Escape => "Cancel", Cmd::NextField => "Next form field", Cmd::PreviousField => "Previous form field", Cmd::UseField => "Tick or open the form field, or next page",
         Cmd::FinishShape => "Finish the shape being measured", Cmd::NextDifference => "Next difference", Cmd::PreviousDifference => "Previous difference",
         _ => "",
     }
