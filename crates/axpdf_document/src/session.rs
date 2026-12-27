@@ -60,6 +60,8 @@ pub struct Session {
     saved_mark: u64,
     /// The file's length and time as our last save left it: later saves replace that update.
     saved_file: Option<(u64, i128)>,
+    /// The file's time when it was opened.
+    opened: i128,
 }
 
 fn stamp_of(path: &Path) -> Option<(u64, i128)> {
@@ -83,6 +85,7 @@ impl Session {
 
     fn new(doc: Document, path: Option<PathBuf>, password: Option<&str>) -> Session {
         let unsaved = path.is_none();
+        let opened = path.as_deref().and_then(stamp_of).map_or(0, |s| s.1);
         Session {
             shown: doc.clone(),
             base: doc,
@@ -93,7 +96,22 @@ impl Session {
             // A document without a file counts as changed until it's saved somewhere.
             saved_mark: if unsaved { u64::MAX } else { 0 },
             saved_file: None,
+            opened,
         }
+    }
+
+    /// A document with changes put back by [`crate::recovery`].
+    pub(crate) fn restored(base: Document, edit: EditDoc, path: PathBuf, saved: Option<(u64, i128)>) -> Result<Session> {
+        // Marked unsaved whatever its history says: that is what was recovered.
+        let mut s = Session { edit: Some(edit), saved_file: saved, saved_mark: u64::MAX, ..Session::new(base, Some(path), None) };
+        s.refresh()?;
+        Ok(s)
+    }
+    pub(crate) fn opened_mtime(&self) -> i128 {
+        self.opened
+    }
+    pub(crate) fn was_saved(&self) -> bool {
+        self.saved_file.is_some()
     }
 
     /// The document as it looks now, unsaved edits included.

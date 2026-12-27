@@ -1,0 +1,133 @@
+//! The ribbon: tabs of groups of buttons, all plain data. A button is only listed when what it
+//! does works.
+
+use crate::app::Main;
+use crate::commands::{Cmd, Panel, Run, Tool, keys_of};
+use crate::layout::{Fit, Spread};
+use crate::theme::{Colors, Mode, icon};
+use gpui::{prelude::*, *};
+
+struct Item(&'static str, &'static str, Cmd);
+struct Group(&'static str, &'static [Item]);
+
+const TABS: &[(&str, &[Group])] = &[
+    ("Home", &[
+        Group("File", &[Item("Open", "document_add_24", Cmd::Open), Item("Save", "save_16", Cmd::Save), Item("Save As", "arrow_export_24", Cmd::SaveAs), Item("Print", "ax_print", Cmd::Print), Item("Properties", "document_settings_20", Cmd::Properties)]),
+        Group("Edit", &[Item("Undo", "arrow_undo_16", Cmd::Undo), Item("Redo", "arrow_redo_16", Cmd::Redo), Item("Copy", "copy_16", Cmd::Copy)]),
+        Group("Tools", &[Item("Select", "text_font_24", Cmd::Use(Tool::Select)), Item("Hand", "arrow_move_24", Cmd::Use(Tool::Hand)), Item("Find", "search_32", Cmd::Find)]),
+        Group("Zoom", &[Item("Actual size", "number_symbol_32", Cmd::ActualSize), Item("Fit width", "zoom_fit_24", Cmd::FitWidth), Item("Fit page", "page_fit_24", Cmd::FitPage)]),
+    ]),
+    ("Comment", &[
+        Group("Mark text", &[Item("Highlight", "text_effects_24", Cmd::Use(Tool::Highlight)), Item("Underline", "text_underline_16", Cmd::Use(Tool::Underline)), Item("Strike out", "subtract_12", Cmd::Use(Tool::Strike)), Item("Squiggly", "text_grammar_checkmark_24", Cmd::Use(Tool::Squiggly))]),
+        Group("Write", &[Item("Note", "note_28", Cmd::Use(Tool::Note)), Item("Text box", "textbox_32", Cmd::Use(Tool::TextBox))]),
+        Group("Draw", &[Item("Pencil", "paint_brush_32", Cmd::Use(Tool::Ink)), Item("Line", "color_line_16", Cmd::Use(Tool::Line)), Item("Arrow", "arrow_up_16", Cmd::Use(Tool::Arrow)), Item("Rectangle", "crop_32", Cmd::Use(Tool::Rect)), Item("Ellipse", "shapes_32", Cmd::Use(Tool::Ellipse))]),
+        Group("List", &[Item("All comments", "comment_multiple_32", Cmd::Show(Panel::Comments))]),
+    ]),
+    ("View", &[
+        Group("Pages", &[Item("One", "document_one_page_32", Cmd::Spread(Spread::One)), Item("Two", "layout_column_two_32", Cmd::Spread(Spread::Two)), Item("Book", "book_open_32", Cmd::Spread(Spread::Book))]),
+        Group("Go", &[Item("Back", "arrow_undo_16", Cmd::Back), Item("Forward", "arrow_redo_16", Cmd::Forward), Item("First", "arrow_up_16", Cmd::First), Item("Last", "arrow_down_16", Cmd::Last)]),
+        Group("Window", &[Item("Sidebar", "panel_left_32", Cmd::Sidebar), Item("Dark pages", "glasses_32", Cmd::DarkPages)]),
+        Group("Theme", &[Item("System", "settings_16", Cmd::Theme(Mode::System)), Item("Light", "eye_32", Cmd::Theme(Mode::Light)), Item("Dark", "color_32", Cmd::Theme(Mode::Dark))]),
+    ]),
+];
+
+const PALETTE: &[[f64; 3]] = &[[0.86, 0.15, 0.15], [0.93, 0.45, 0.05], [1.0, 0.85, 0.2], [0.13, 0.59, 0.28], [0.1, 0.4, 0.85], [0.5, 0.2, 0.7], [0.1, 0.1, 0.1]];
+
+struct Tip(SharedString, Option<String>);
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = crate::theme::colors(cx);
+        div().px_2().py_1().rounded_md().bg(c.surface).border_1().border_color(c.line).shadow_md().text_color(c.text).text_size(px(12.)).flex().gap_2()
+            .child(self.0.clone()).children(self.1.clone().map(|k| div().text_color(c.muted).child(k)))
+    }
+}
+pub fn tip(name: SharedString, keys: Option<String>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |_, cx| cx.new(|_| Tip(name.clone(), keys.clone())).into()
+}
+
+impl Main {
+    /// Whether a command can run now, and whether it is on.
+    fn state(&self, c: Cmd) -> (bool, bool) {
+        let t = self.tab();
+        let s = t.and_then(|t| t.snap.as_ref());
+        let open = s.is_some();
+        match c {
+            Cmd::Open => (true, false),
+            Cmd::Theme(m) => (true, self.settings.mode == m),
+            Cmd::DarkPages => (true, self.settings.dark_pages),
+            Cmd::Sidebar => (open, self.settings.sidebar),
+            Cmd::Save => (s.is_some_and(|s| s.modified), false),
+            Cmd::Undo => (s.is_some_and(|s| s.can_undo), false),
+            Cmd::Redo => (s.is_some_and(|s| s.can_redo), false),
+            Cmd::Copy => (t.is_some_and(|t| t.sel.is_some()), false),
+            Cmd::Use(k) => (open, open && self.tool == k),
+            Cmd::Spread(p) => (open, t.is_some_and(|t| t.layout.spread() == p)),
+            Cmd::FitWidth => (open, t.is_some_and(|t| t.fit == Fit::Width)),
+            Cmd::FitPage => (open, t.is_some_and(|t| t.fit == Fit::Page)),
+            Cmd::Show(p) => (open, open && self.settings.sidebar && self.panel == p),
+            Cmd::Back => (t.is_some_and(|t| !t.back.is_empty()), false),
+            Cmd::Forward => (t.is_some_and(|t| !t.ahead.is_empty()), false),
+            _ => (open, false),
+        }
+    }
+
+    pub fn ribbon_view(&self, c: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = TABS.iter().enumerate().map(|(i, (name, _))| {
+            let on = i == self.ribbon;
+            div().id(*name).px_3().py_1().cursor_pointer().border_b_2().border_color(if on { c.brand } else { c.surface }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).hover(|s| s.bg(c.hover)).child(*name)
+                .on_click(cx.listener(move |m, _, _, cx| { m.ribbon = i; cx.notify() }))
+        }).collect::<Vec<_>>();
+        let (name, groups) = TABS[self.ribbon.min(TABS.len() - 1)];
+        let groups = groups.iter().map(|Group(title, items)| {
+            let buttons = items.iter().map(|Item(label, pic, cmd)| {
+                let (can, on) = self.state(*cmd);
+                let cmd = *cmd;
+                div().id(*label).w(px(66.)).h(px(58.)).flex().flex_col().items_center().justify_center().gap_1().rounded_md().text_size(px(11.)).line_height(px(13.)).text_center()
+                    .bg(if on { c.brand_soft } else { c.surface })
+                    .text_color(if can { c.text } else { c.faint })
+                    .child(icon(pic, 22., if !can { c.faint } else if on { c.brand } else { c.text })).child(*label)
+                    .tooltip(tip((*label).into(), keys_of(cmd)))
+                    .when(can, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)).active(|s| s.bg(c.press)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(cmd)), cx)))
+            }).collect::<Vec<_>>();
+            Self::group(title, c).child(div().flex().children(buttons)).child(div().text_center().text_color(c.muted).text_size(px(10.5)).line_height(px(13.)).child(*title))
+        }).collect::<Vec<_>>();
+        div().flex_none().bg(c.surface).border_b_1().border_color(c.line)
+            .child(div().flex().px_2().children(tabs))
+            .child(div().id("band").h(px(82.)).flex().px_1().py_1().overflow_x_scroll().children(groups).when(name == "Comment", |d| d.child(self.palette(c, cx))))
+    }
+
+    fn group(_: &str, c: Colors) -> Div {
+        div().flex_none().h_full().flex().flex_col().justify_between().px_1().border_r_1().border_color(c.line)
+    }
+
+    fn palette(&self, c: Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = self.settings.color;
+        let dots = PALETTE.iter().enumerate().map(|(i, k)| {
+            let k = *k;
+            div().id(("color", i)).size(px(22.)).rounded_full().cursor_pointer().border_2().border_color(if k == now { c.text } else { c.surface }).bg(crate::view::rgb3(k))
+                .on_click(cx.listener(move |m, _, _, cx| { m.settings.color = k; m.settings.save(); cx.notify() }))
+        }).collect::<Vec<_>>();
+        let widths = [("Thin", 1.0), ("Medium", 2.5), ("Thick", 5.0)].map(|(n, w)| {
+            let on = self.settings.width == w;
+            div().id(n).px_2().rounded_md().cursor_pointer().bg(if on { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover)).child(n)
+                .on_click(cx.listener(move |m, _, _, cx| { m.settings.width = w; m.settings.save(); cx.notify() }))
+        });
+        Self::group("Style", c).px_2().child(div().flex().gap_1().pt_1().children(dots)).child(div().flex().gap_1().children(widths))
+            .child(div().text_center().text_color(c.muted).text_size(px(10.5)).line_height(px(13.)).child("Colour and width"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn every_button_has_its_icon() {
+        for (_, groups) in TABS {
+            for Item(label, pic, _) in groups.iter().flat_map(|g| g.1) {
+                assert!(crate::theme::FILES.iter().any(|f| f.0 == *pic), "{label}: no icon {pic}");
+            }
+        }
+    }
+}

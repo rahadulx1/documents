@@ -1,0 +1,203 @@
+//! Every command, its shortcut and the menus. The same keys on both systems: "secondary" is
+//! Command on a Mac and Ctrl on Windows.
+
+use crate::layout::Spread;
+use crate::theme::Mode;
+use gpui::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Pages,
+    Bookmarks,
+    Comments,
+    Layers,
+    Attachments,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Hand,
+    Highlight,
+    Underline,
+    Strike,
+    Squiggly,
+    Note,
+    TextBox,
+    Ink,
+    Line,
+    Arrow,
+    Rect,
+    Ellipse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    Open,
+    Save,
+    SaveAs,
+    Print,
+    Close,
+    Quit,
+    Undo,
+    Redo,
+    Copy,
+    SelectAll,
+    Delete,
+    Find,
+    FindNext,
+    FindPrevious,
+    GoTo,
+    First,
+    Last,
+    Next,
+    Previous,
+    Back,
+    Forward,
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
+    FitWidth,
+    FitPage,
+    Spread(Spread),
+    Show(Panel),
+    Sidebar,
+    Theme(Mode),
+    DarkPages,
+    Use(Tool),
+    NextTab,
+    PreviousTab,
+    Properties,
+    Escape,
+}
+
+/// The one action every menu item and shortcut sends.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = axpdf, no_json)]
+pub struct Run(pub Cmd);
+
+/// `(keys, command)`. The first listed for a command is the one shown.
+pub const KEYS: &[(&str, Cmd)] = &[
+    ("secondary-o", Cmd::Open),
+    ("secondary-s", Cmd::Save),
+    ("secondary-shift-s", Cmd::SaveAs),
+    ("secondary-p", Cmd::Print),
+    ("secondary-w", Cmd::Close),
+    ("secondary-q", Cmd::Quit),
+    ("secondary-z", Cmd::Undo),
+    ("secondary-shift-z", Cmd::Redo),
+    ("secondary-y", Cmd::Redo),
+    ("secondary-c", Cmd::Copy),
+    ("secondary-a", Cmd::SelectAll),
+    ("delete", Cmd::Delete),
+    ("backspace", Cmd::Delete),
+    ("secondary-f", Cmd::Find),
+    ("f3", Cmd::FindNext),
+    ("secondary-g", Cmd::FindNext),
+    ("shift-f3", Cmd::FindPrevious),
+    ("secondary-shift-g", Cmd::FindPrevious),
+    ("secondary-shift-n", Cmd::GoTo),
+    ("home", Cmd::First),
+    ("end", Cmd::Last),
+    ("right", Cmd::Next),
+    ("secondary-pagedown", Cmd::Next),
+    ("left", Cmd::Previous),
+    ("secondary-pageup", Cmd::Previous),
+    ("alt-left", Cmd::Back),
+    ("alt-right", Cmd::Forward),
+    ("secondary-=", Cmd::ZoomIn),
+    ("secondary-+", Cmd::ZoomIn),
+    ("secondary--", Cmd::ZoomOut),
+    ("secondary-1", Cmd::ActualSize),
+    ("secondary-0", Cmd::FitPage),
+    ("secondary-2", Cmd::FitWidth),
+    ("f4", Cmd::Sidebar),
+    ("ctrl-tab", Cmd::NextTab),
+    ("ctrl-shift-tab", Cmd::PreviousTab),
+    ("secondary-d", Cmd::Properties),
+    ("escape", Cmd::Escape),
+];
+
+pub fn bind(cx: &mut App) {
+    // Keys that also mean something in a text field are the field's while it has the focus.
+    let keys = KEYS.iter().map(|(k, c)| {
+        let plain = !k.contains("secondary-") && !k.contains("ctrl-") && !k.starts_with('f') && *c != Cmd::Escape;
+        let shared = matches!(c, Cmd::Undo | Cmd::Redo | Cmd::Copy | Cmd::SelectAll);
+        key(k, Run(*c), if plain || shared { "Main && !Field" } else { "Main" }, cx)
+    }).collect::<Vec<_>>();
+    cx.bind_keys(keys);
+}
+
+/// A shortcut, "secondary" being this system's main modifier.
+pub fn key(keys: &str, action: impl Action, context: &str, cx: &App) -> KeyBinding {
+    let context = KeyBindingContextPredicate::parse(context).expect("a context").into();
+    KeyBinding::load(keys, Box::new(action), Some(context), false, None, cx).expect("a key")
+}
+
+/// A command's keys as this system writes them.
+pub fn keys_of(c: Cmd) -> Option<String> {
+    let (k, _) = KEYS.iter().find(|k| k.1 == c)?;
+    let mac = cfg!(target_os = "macos");
+    let mut out = String::new();
+    // "secondary--" ends in the minus key itself.
+    let (mods, key) = match k.strip_suffix("--") {
+        Some(m) => (m, "-"),
+        None => k.rsplit_once('-').unwrap_or(("", k)),
+    };
+    for m in mods.split('-').filter(|m| !m.is_empty()) {
+        out.push_str(match (m, mac) {
+            ("secondary", true) => "⌘",
+            ("secondary" | "ctrl", false) => "Ctrl+",
+            ("ctrl", true) => "⌃",
+            ("shift", true) => "⇧",
+            ("shift", false) => "Shift+",
+            ("alt", true) => "⌥",
+            _ => "Alt+",
+        });
+    }
+    out.push_str(&match key {
+        "left" => "←".into(),
+        "right" => "→".into(),
+        "pagedown" => "Page Down".into(),
+        "pageup" => "Page Up".into(),
+        "escape" => "Esc".into(),
+        k if k.len() == 1 || k.starts_with('f') => k.to_uppercase(),
+        k => k[..1].to_uppercase() + &k[1..],
+    });
+    Some(out)
+}
+
+pub fn menus() -> Vec<Menu> {
+    let i = |name: &'static str, c| MenuItem::action(name, Run(c));
+    let line = MenuItem::separator;
+    let menu = |name: &'static str, items| Menu { name: name.into(), items, disabled: false };
+    vec![
+        menu("AxPDF", vec![i("Quit AxPDF", Cmd::Quit)]),
+        menu("File", vec![i("Open…", Cmd::Open), line(), i("Save", Cmd::Save), i("Save As…", Cmd::SaveAs), line(), i("Print…", Cmd::Print), i("Properties…", Cmd::Properties), line(), i("Close", Cmd::Close)]),
+        menu("Edit", vec![i("Undo", Cmd::Undo), i("Redo", Cmd::Redo), line(), i("Copy", Cmd::Copy), i("Select All", Cmd::SelectAll), line(), i("Find…", Cmd::Find), i("Find Next", Cmd::FindNext), i("Find Previous", Cmd::FindPrevious)]),
+        menu("View", vec![i("Zoom In", Cmd::ZoomIn), i("Zoom Out", Cmd::ZoomOut), i("Actual Size", Cmd::ActualSize), i("Fit Width", Cmd::FitWidth), i("Fit Page", Cmd::FitPage), line(), i("Sidebar", Cmd::Sidebar), i("Dark Pages", Cmd::DarkPages)]),
+        menu("Go", vec![i("Next Page", Cmd::Next), i("Previous Page", Cmd::Previous), i("First Page", Cmd::First), i("Last Page", Cmd::Last), i("Go to Page…", Cmd::GoTo), line(), i("Back", Cmd::Back), i("Forward", Cmd::Forward)]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn no_key_does_two_things() {
+        let mut k: Vec<_> = KEYS.iter().map(|k| k.0).collect();
+        k.sort();
+        assert!(k.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn keys_read_as_the_system_writes_them() {
+        let (minus, save) = if cfg!(target_os = "macos") { ("⌘-", "⌘⇧S") } else { ("Ctrl+-", "Ctrl+Shift+S") };
+        assert_eq!(keys_of(Cmd::ZoomOut).as_deref(), Some(minus));
+        assert_eq!(keys_of(Cmd::SaveAs).as_deref(), Some(save));
+        assert_eq!(keys_of(Cmd::Sidebar).as_deref(), Some("F4"));
+    }
+}

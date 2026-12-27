@@ -2,6 +2,9 @@
 //! its own, takes jobs in order, and publishes a read-only [`Snapshot`] after each change. The
 //! window draws snapshots and never waits for the session.
 
+pub mod pages;
+pub mod printing;
+pub mod recovery;
 mod session;
 mod worker;
 

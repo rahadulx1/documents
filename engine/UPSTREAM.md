@@ -11,6 +11,7 @@ use, the OCR model list, and the sample files their tests read.
 | File | Change | Why |
 |---|---|---|
 | `crates/ops/src/pdf/durable.rs`, `doc.rs` | On macOS, files over 64 MB are cloned, not copied, for an added update | A note in a 1.19 GB scan took 4.5 s to save |
+- `crates/ops/src/pdf/source.rs`: `Source::engine_pdf`, for showing a recovered document.
 
 Lines we change carry a comment starting `AxPDF:`.
 

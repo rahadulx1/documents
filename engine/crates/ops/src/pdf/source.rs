@@ -83,6 +83,11 @@ impl Source {
         Self::read(Arc::new(pdf), bytes, password, index, check_pages)
     }
 
+    // AxPDF: lets a recovered document be shown from the file its edits are on.
+    pub fn engine_pdf(&self) -> Arc<Pdf> {
+        self.pdf.clone()
+    }
+
     /// The file reader-core has open (`reader_core::Document::engine_file`): its bytes, and what
     /// it has parsed and decrypted, shared, so editing doesn't read the file again (17–49 ms for
     /// a 756- to 1,310-page file, up to 1.75 s cold). `password` is the one it was opened with.
