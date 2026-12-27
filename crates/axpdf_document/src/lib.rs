@@ -1,0 +1,11 @@
+//! AxPDF's document service. One [`Handle`] per open file: its [`Session`] lives on a thread of
+//! its own, takes jobs in order, and publishes a read-only [`Snapshot`] after each change. The
+//! window draws snapshots and never waits for the session.
+
+mod session;
+mod worker;
+
+pub use reader_core as core;
+pub use reader_ops as ops;
+pub use session::{Changed, OpenError, SaveKind, Session, Snapshot};
+pub use worker::Handle;

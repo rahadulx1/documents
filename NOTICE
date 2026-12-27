@@ -1,0 +1,11 @@
+AxPDF
+Copyright (c) 2026 rahadulx1. MIT OR Apache-2.0.
+
+The PDF engine under engine/ comes from Darkline
+(https://github.com/anomalyco/darkline), copyright (c) 2026 Anomaly, used under
+MIT OR Apache-2.0. Its licence texts are in engine/LICENSE-MIT and
+engine/LICENSE-APACHE. engine/UPSTREAM.md lists the version and our changes.
+
+engine/vendor/ holds modified copies of open-source crates; each keeps its own
+licence, and the .patch file beside it shows the changes.
+engine/models/ocr holds PP-OCR models (Apache-2.0); see the notes there.

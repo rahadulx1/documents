@@ -1,0 +1,262 @@
+//! An open document, its unsaved edits and how it is saved.
+
+use reader_core::{Document, Error, ErrorKind, Result};
+use reader_ops::edit::{EditDoc, EncryptOptions, Op, OpResult, SaveOptions, SaveReport};
+use std::path::{Path, PathBuf};
+
+/// Why a file didn't open.
+#[derive(Debug)]
+pub enum OpenError {
+    /// It needs a password, or the one given is wrong (`true`).
+    Password { wrong: bool },
+    Failed(String),
+}
+
+/// What an edit changed, so a view keeps the pages it has already drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changed {
+    /// These pages look different; the list is as it was.
+    Pages(Vec<usize>),
+    /// Anything may have changed.
+    All,
+    /// Nothing drawn did (properties, bookmarks).
+    Nothing,
+}
+
+/// What a window draws: never changes once published.
+#[derive(Clone)]
+pub struct Snapshot {
+    pub doc: Document,
+    pub path: Option<PathBuf>,
+    pub revision: u64,
+    pub modified: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub changed: Changed,
+}
+
+/// How to save.
+#[derive(Clone, Debug, Default)]
+pub enum SaveKind {
+    /// Add the changes to the end of the file where that is allowed; rewrite where data was
+    /// removed or signatures and passwords ask for it.
+    #[default]
+    Normal,
+    /// Rewrite without the password the file has now.
+    Unprotect,
+    /// Rewrite with this password and these permissions.
+    Encrypt(EncryptOptions),
+    /// Rewrite whole, smaller, without a password change.
+    Compact,
+}
+
+pub struct Session {
+    base: Document,
+    edit: Option<EditDoc>,
+    shown: Document,
+    path: Option<PathBuf>,
+    password: Option<String>,
+    revision: u64,
+    saved_mark: u64,
+    /// The file's length and time as our last save left it: later saves replace that update.
+    saved_file: Option<(u64, i128)>,
+}
+
+fn stamp_of(path: &Path) -> Option<(u64, i128)> {
+    let m = std::fs::metadata(path).ok()?;
+    let at = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as i128;
+    Some((m.len(), at))
+}
+
+impl Session {
+    pub fn open(path: &Path, password: Option<&str>) -> std::result::Result<Session, OpenError> {
+        let doc = Document::open_with_password(path, password).map_err(|e| {
+            if e.kind == ErrorKind::Encrypted { OpenError::Password { wrong: password.is_some() } } else { OpenError::Failed(e.message) }
+        })?;
+        Ok(Session::new(doc, Some(path.to_path_buf()), password))
+    }
+
+    /// A document that has no file yet (made from pages, images or a scan).
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Session> {
+        Ok(Session::new(Document::from_bytes(bytes, None)?, None, None))
+    }
+
+    fn new(doc: Document, path: Option<PathBuf>, password: Option<&str>) -> Session {
+        let unsaved = path.is_none();
+        Session {
+            shown: doc.clone(),
+            base: doc,
+            edit: None,
+            path,
+            password: password.map(str::to_owned),
+            revision: 0,
+            // A document without a file counts as changed until it's saved somewhere.
+            saved_mark: if unsaved { u64::MAX } else { 0 },
+            saved_file: None,
+        }
+    }
+
+    /// The document as it looks now, unsaved edits included.
+    pub fn document(&self) -> &Document {
+        &self.shown
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// The editor, opened the first time something asks for it.
+    pub fn editor(&mut self) -> Result<&mut EditDoc> {
+        if self.edit.is_none() {
+            let pdf = self.base.engine_pdf().ok_or_else(|| Error::new(ErrorKind::Unsupported, "this document can't be edited"))?;
+            let doc = reader_ops::edit::open_engine(pdf, self.password.as_deref(), self.path.as_deref())?;
+            if self.saved_mark != u64::MAX {
+                self.saved_mark = doc.state_mark();
+            }
+            self.edit = Some(doc);
+        }
+        Ok(self.edit.as_mut().expect("just opened"))
+    }
+
+    pub fn is_modified(&self) -> bool {
+        match &self.edit {
+            Some(e) => e.state_mark() != self.saved_mark,
+            None => self.saved_mark == u64::MAX,
+        }
+    }
+
+    pub fn snapshot(&self, changed: Changed) -> Snapshot {
+        Snapshot {
+            doc: self.shown.clone(),
+            path: self.path.clone(),
+            revision: self.revision,
+            modified: self.is_modified(),
+            can_undo: self.edit.as_ref().is_some_and(|e| e.can_undo()),
+            can_redo: self.edit.as_ref().is_some_and(|e| e.can_redo()),
+            changed,
+        }
+    }
+
+    /// Make the shown document match the editor.
+    fn refresh(&mut self) -> Result<()> {
+        if let Some(e) = &self.edit {
+            self.shown = if e.has_overlay() { self.base.with_overlay(e.overlay()?)? } else { self.base.clone() };
+            self.revision += 1;
+        }
+        Ok(())
+    }
+
+    /// Apply one change. If the result can't be shown, the change is taken back.
+    pub fn apply(&mut self, op: Op) -> Result<OpResult> {
+        let out = self.editor()?.apply(op)?;
+        self.refresh_or_undo(1)?;
+        Ok(out)
+    }
+
+    /// Several changes as one step: all of them or none.
+    pub fn apply_all(&mut self, ops: Vec<Op>) -> Result<()> {
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.editor()?.apply_batch(ops)?;
+        self.refresh_or_undo(1)
+    }
+
+    fn refresh_or_undo(&mut self, steps: usize) -> Result<()> {
+        if let Err(e) = self.refresh() {
+            let ed = self.edit.as_mut().expect("applied to it");
+            ed.undo_many(steps)?;
+            ed.forget_redo();
+            self.refresh()?;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> Result<()> {
+        self.editor()?.undo()?;
+        self.refresh()
+    }
+
+    pub fn redo(&mut self) -> Result<()> {
+        self.editor()?.redo()?;
+        self.refresh()
+    }
+
+    /// Save to `to`, or over the document's own file. The new file is written beside it, read
+    /// back, and only then takes its place: a failure at any point leaves the old file whole.
+    pub fn save(&mut self, to: Option<&Path>, kind: SaveKind) -> Result<SaveReport> {
+        let own = self.path.clone();
+        let path = to.map(Path::to_path_buf).or_else(|| own.clone()).ok_or_else(|| Error::new(ErrorKind::Io, "choose where to save this document"))?;
+        let in_place = own.as_deref().is_some_and(|p| same_file(p, &path));
+        let mut o = SaveOptions { saved_file: if in_place { self.saved_file } else { None }, ..Default::default() };
+        let rewrote = !matches!(kind, SaveKind::Normal);
+        let mut password = self.password.clone();
+        let mut keep = true;
+        match kind {
+            SaveKind::Normal => {
+                // Made in memory, or its file was replaced by another program since: there is
+                // nothing to add an update to, so the whole document is written from here.
+                let saved = self.saved_file;
+                let gone = match &own {
+                    Some(p) => !in_place && !(p.exists() && self.editor()?.file_fits(p, saved)),
+                    None => true,
+                };
+                if gone {
+                    o.new_file = true;
+                    o.mode = reader_ops::edit::SaveMode::Rewrite;
+                }
+            }
+            SaveKind::Compact => o = SaveOptions { saved_file: o.saved_file, ..reader_ops::edit::compress::options() },
+            SaveKind::Unprotect => {
+                o.mode = reader_ops::edit::SaveMode::Rewrite;
+                password = None;
+                keep = false;
+            }
+            SaveKind::Encrypt(e) => {
+                o.mode = reader_ops::edit::SaveMode::Rewrite;
+                password = Some(if e.user_password.is_empty() { e.owner_password.clone() } else { e.user_password.clone() }).filter(|p| !p.is_empty());
+                o.encrypt = Some(e);
+            }
+        }
+        if keep {
+            self.keep_password(&mut o)?;
+        }
+        let report = self.editor()?.save(&path, in_place, &o)?;
+        // After a rewrite, or in a new place, the file on disk is a different document from the
+        // one the edits were made on: go on from the file. After an update it still begins with
+        // it, and undo keeps working.
+        if rewrote || report.mode != "incremental" || !in_place {
+            let doc = Document::open_with_password(&path, password.as_deref())?;
+            let revision = self.revision + 1;
+            *self = Session::new(doc, Some(path), password.as_deref());
+            self.revision = revision;
+        } else {
+            self.saved_file = stamp_of(&path);
+            self.saved_mark = self.editor()?.state_mark();
+        }
+        Ok(report)
+    }
+
+    /// Write a copy somewhere else and stay on this document.
+    pub fn save_copy(&mut self, to: &Path, o: &SaveOptions) -> Result<SaveReport> {
+        if self.path.as_deref().is_some_and(|p| same_file(p, to)) {
+            return Err(Error::new(ErrorKind::Io, "a copy can't replace the open document; choose another name"));
+        }
+        let mut o = o.clone();
+        self.keep_password(&mut o)?;
+        self.editor()?.save(to, false, &o)
+    }
+
+    /// The engine writes a protected document without its password unless it is told to keep it.
+    fn keep_password(&mut self, o: &mut SaveOptions) -> Result<()> {
+        if o.encrypt.is_none() {
+            o.encrypt = reader_ops::pdf::crypt::kept(self.editor()?.source(0))?;
+        }
+        Ok(())
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
