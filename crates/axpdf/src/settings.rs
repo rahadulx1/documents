@@ -23,6 +23,7 @@ pub struct Settings {
     /// For text added to a page.
     pub font: String,
     pub size: f64,
+    pub highlight_fields: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -37,7 +38,7 @@ pub struct Recent {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { mode: Mode::System, dark_pages: false, author: String::new(), recent: vec![], color: [0.86, 0.15, 0.15], width: 1.5, sidebar: true, stamp: 0, stamp_words: String::new(), comments_by: 0, comments_show: 0, find_all: false, font: "Helvetica".into(), size: 12.0 }
+        Self { mode: Mode::System, dark_pages: false, author: String::new(), recent: vec![], color: [0.86, 0.15, 0.15], width: 1.5, sidebar: true, stamp: 0, stamp_words: String::new(), comments_by: 0, comments_show: 0, find_all: false, font: "Helvetica".into(), size: 12.0, highlight_fields: true }
     }
 }
 
@@ -88,6 +89,11 @@ pub fn log_faults() {
             let _ = writeln!(out, "AxPDF {} on {}: {i}\n{}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::backtrace::Backtrace::force_capture());
         }
     }));
+}
+
+/// A file kept beside the settings.
+pub fn beside(name: &str) -> Option<PathBuf> {
+    Some(file()?.with_file_name(name))
 }
 
 /// Where unsaved changes are kept against a crash.

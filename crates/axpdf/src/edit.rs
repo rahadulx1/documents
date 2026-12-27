@@ -9,6 +9,7 @@ use crate::theme::Colors;
 use crate::view::rgb3;
 use axpdf_document::content::{Look, Parts, Restyle, Set, TextPart};
 use axpdf_document::core::{Error, ErrorKind, Point as PagePoint, Result as Done};
+use axpdf_document::ops::edit::form_author::FieldPatch;
 use axpdf_document::ops::edit::links::{DestFit, LinkSpec, LinkTarget};
 use axpdf_document::ops::edit::page_shapes::ShapeChange;
 use axpdf_document::ops::edit::picture::{ImageData, natural_size};
@@ -27,6 +28,7 @@ pub enum Part {
     Image(usize),
     Shape(usize),
     Link(usize),
+    Field(usize),
 }
 
 impl Part {
@@ -36,6 +38,7 @@ impl Part {
             Part::Image(i) => p.images.get(i).map(|t| t.rect),
             Part::Shape(i) => p.shapes.get(i).map(|t| t.rect),
             Part::Link(i) => p.links.get(i).map(|t| t.rect),
+            Part::Field(i) => p.fields.get(i).map(|t| t.rect),
         }
     }
     fn kind(self) -> std::mem::Discriminant<Part> {
@@ -130,7 +133,7 @@ fn handles(r: Box4, text: bool) -> Vec<(u8, [f64; 2])> {
 
 impl Main {
     pub fn editing(&self) -> bool {
-        matches!(self.tool, Tool::Edit | Tool::Link)
+        matches!(self.tool, Tool::Edit | Tool::Link | Tool::Form)
     }
     /// Read the parts of the pages on screen, on the document's thread.
     pub fn read_parts(&mut self, pages: std::ops::Range<usize>, _: &mut Context<Self>) {
@@ -163,6 +166,7 @@ impl Main {
                     Part::Image(_) => (0..parts.images.len()).map(Part::Image).collect(),
                     Part::Shape(_) => (0..parts.shapes.len()).map(Part::Shape).collect(),
                     Part::Link(_) => (0..parts.links.len()).map(Part::Link).collect(),
+                    Part::Field(_) => (0..parts.fields.len()).map(Part::Field).collect(),
                 };
                 let far = |p: &Part| p.rect(&parts).map_or(f64::MAX, |q| (q[0] - r[0]).hypot(q[1] - r[1]) + ((q[2] - r[2]).hypot(q[3] - r[3])) * 0.2);
                 all.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).filter(|p| far(p) < 40.0)
@@ -184,6 +188,9 @@ impl Main {
         let top = |n: usize, r: &dyn Fn(usize) -> Box4| (0..n).rev().find(|i| holds(&r(*i), at, slack));
         if self.tool == Tool::Link {
             return top(parts.links.len(), &|i| parts.links[i].rect).map(Part::Link);
+        }
+        if self.tool == Tool::Form {
+            return top(parts.fields.len(), &|i| parts.fields[i].rect).map(Part::Field);
         }
         let s = t.layout.sizes().get(page)?;
         let whole = s.w as f64 * s.h as f64;
@@ -300,6 +307,7 @@ impl Main {
                 self.type_in(Typing { page, part: Some(part), rect, look, how: Restyle::default() }, &words, window, cx);
             }
             [Part::Link(i)] => self.ask_link(None, Some(i), window, cx),
+            [Part::Field(_)] => self.ask_field(None, window, cx),
             _ => {}
         }
     }
@@ -325,6 +333,15 @@ impl Main {
                         let spec = LinkSpec { rect: r, ..s.link_spec(page, i)? };
                         s.set_link(page, Some(i), spec)?;
                     }
+                    Part::Field(i) => {
+                        let f = &parts.fields[i];
+                        let op = if f.field.widgets.len() == 1 {
+                            Op::EditField { name: f.field.name.clone(), patch: FieldPatch { rect: Some(r), ..Default::default() } }
+                        } else {
+                            Op::SetAnnotRect { page, annot: f.field.widgets[f.widget].annot, rect: r, date: axpdf_document::ops::edit::annots::stamp().1 }
+                        };
+                        s.apply(op)?;
+                    }
                 }
             }
             Ok(())
@@ -332,7 +349,7 @@ impl Main {
     }
 
     /// A change to a page's parts, `hold` being held again after it.
-    fn change_parts(&mut self, page: usize, hold: Vec<(Part, Box4)>, f: impl FnOnce(&mut Session) -> Done<()> + Send + 'static, cx: &mut Context<Self>) {
+    pub fn change_parts(&mut self, page: usize, hold: Vec<(Part, Box4)>, f: impl FnOnce(&mut Session) -> Done<()> + Send + 'static, cx: &mut Context<Self>) {
         let Some(t) = self.tab_mut().filter(|t| t.busy.is_none()) else { return };
         t.content.again = (!hold.is_empty()).then_some((page, hold));
         self.edit(Changed::Pages(vec![page]), f, cx);
@@ -441,10 +458,12 @@ impl Main {
     pub fn paint_parts(&self, page: usize, place: &dyn Fn(Box4) -> Bounds<Pixels>, c: Colors, over: Option<(usize, PagePoint)>, window: &mut Window) {
         let Some(t) = self.tab() else { return };
         let Some(parts) = t.content.parts.get(&page) else { return };
-        let link = self.tool == Tool::Link;
+        let (link, form) = (self.tool == Tool::Link, self.tool == Tool::Form);
         let mut line = |r: Box4, k: Hsla| window.paint_quad(outline(place(r).dilate(px(1.)), k, BorderStyle::Solid));
         if link {
             parts.links.iter().for_each(|l| line(l.rect, c.brand.opacity(0.7)));
+        } else if form {
+            parts.fields.iter().for_each(|f| line(f.rect, c.brand.opacity(0.7)));
         } else {
             parts.text.iter().map(|t| t.rect).chain(parts.images.iter().map(|i| i.rect)).for_each(|r| line(r, c.brand.opacity(0.35)));
         }
@@ -538,16 +557,23 @@ impl Main {
         let Some((page, mut held)) = self.held_boxes() else { return false };
         let Some(parts) = self.tab().and_then(|t| t.content.parts.get(&page).cloned()) else { return false };
         // From the last, so that those still to go keep their numbers.
-        let n = |p: &Part| match p { Part::Text(i) => parts.text[*i].runs.first().copied().unwrap_or(0), Part::Image(i) | Part::Shape(i) | Part::Link(i) => *i };
+        let n = |p: &Part| match p { Part::Text(i) => parts.text[*i].runs.first().copied().unwrap_or(0), Part::Image(i) | Part::Shape(i) | Part::Link(i) | Part::Field(i) => *i };
         held.sort_by_key(|h| std::cmp::Reverse(n(&h.0)));
         let parts = parts.clone();
         self.change_parts(page, vec![], move |s| {
+            let mut names: Vec<String> = held.iter().filter_map(|(p, _)| if let Part::Field(i) = p { Some(parts.fields[*i].field.name.clone()) } else { None }).collect();
+            names.sort();
+            names.dedup();
+            if !names.is_empty() {
+                s.apply(Op::DeleteFields { names })?;
+            }
             for (p, _) in held {
                 match p {
                     Part::Text(i) => drop(s.apply(Op::DeleteText { page, target: parts.text[i].target.clone() })?),
                     Part::Image(index) => drop(s.apply(Op::RemovePageImage { page, index })?),
                     Part::Shape(i) => s.change_shape(page, i, ShapeChange::Remove)?,
                     Part::Link(i) => s.delete_link(page, i)?,
+                    Part::Field(_) => {}
                 }
             }
             Ok(())

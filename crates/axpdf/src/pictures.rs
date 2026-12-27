@@ -146,3 +146,76 @@ fn pictures_of_editing() {
     c.run(Cmd::Spelling);
     c.shoot("spelling");
 }
+
+#[test]
+fn pictures_of_forms_and_protection() {
+    use crate::forms::NewField;
+    let Some((mut c, copy, own)) = camera("protect") else { return };
+    let ribbon = |c: &mut Camera, n: usize| c.act(|m, _, cx| { m.ribbon = n; cx.notify() });
+    c.act(|m, _, _| m.settings.mode = Mode::Light);
+    let form = crate::window_tests::form_file(own.path());
+    c.act(|m, w, cx| m.open_files(vec![form], w, cx));
+    ribbon(&mut c, 4);
+    c.shoot("form");
+    c.run(Cmd::NextField);
+    c.act(|m, w, cx| { let _ = w; m.typed_field().unwrap().update(cx, |f, cx| f.set("Ann Example", cx)) });
+    c.shoot("typing-in-a-field");
+    c.run(Cmd::NextField);
+    c.run(Cmd::UseField);
+    c.run(Cmd::NextField);
+    c.run(Cmd::UseField);
+    c.shoot("choices");
+    c.run(Cmd::Escape);
+    c.run(Cmd::Use(Tool::Form));
+    c.act(|m, _, _| m.tab_mut().unwrap().content.held = Some((0, vec![Part::Field(0)])));
+    c.shoot("designing");
+    c.act(|m, w, cx| m.ask_field(Some((NewField::Combo, 0, [100.0, 300.0, 260.0, 320.0])), w, cx));
+    c.shoot("new-field");
+    c.act(|m, w, cx| m.close_dialog(w, cx));
+    c.act(|m, _, _| m.settings.mode = Mode::Dark);
+    c.run(Cmd::DarkPages);
+    c.shoot("form-dark");
+    c.run(Cmd::DarkPages);
+    c.act(|m, _, _| m.settings.mode = Mode::Light);
+    c.act(|m, w, cx| m.open_files(vec![copy], w, cx));
+    ribbon(&mut c, 5);
+    c.run(Cmd::RedactFind);
+    c.shoot("find-private");
+    c.act(|m, _, cx| if let Some(crate::dialog::Row::Text(_, f)) = m.dialog.as_ref().map(|d| &d.rows[0]) { f.clone().update(cx, |f, cx| f.set("the", cx)) });
+    c.act(|m, w, cx| m.press(0, w, cx));
+    c.shoot("marked");
+    c.run(Cmd::RedactApply);
+    c.shoot("apply");
+    c.act(|m, w, cx| m.press(0, w, cx));
+    c.shoot("redacted");
+    c.run(Cmd::HiddenData);
+    c.shoot("hidden");
+    c.act(|m, w, cx| m.close_dialog(w, cx));
+    c.run(Cmd::Password);
+    c.shoot("password");
+    c.act(|m, w, cx| m.close_dialog(w, cx));
+    c.run(Cmd::MySignature);
+    c.shoot("pad");
+    c.act(|m, w, cx| m.pad_type("Robin Example", w, cx));
+    c.shoot("pad-typed");
+    c.act(|m, w, cx| m.keep_pad(w, cx));
+    c.act(|m, _, cx| m.place_signature(0, [400.0, 330.0], cx));
+    c.shoot("signature-placed");
+    // A document signed with a certificate made for this.
+    let (id, to) = (own.path().join("id.pem"), own.path().join("signed.pdf"));
+    std::fs::write(&id, &*axpdf_document::protect::create_local("Robin Example", "secret").unwrap()).unwrap();
+    let ids = axpdf_document::protect::Source::Pem { certificates: id, key: None }.identities("secret").unwrap();
+    let mut s = axpdf_document::Session::from_bytes(axpdf_document::ops::edit::blank_pdf(595.0, 842.0)).unwrap();
+    let look = c.window.update(&mut c.cx, |m, _, _| m.signature.clone()).unwrap();
+    let how = axpdf_document::protect::Signing { identity: &ids[0], place: axpdf_document::ops::edit::certificate::Placement::New { page: 0, rect: [72.0, 120.0, 320.0, 190.0] }, look: look.as_ref(), reason: "I agree", location: "", time: None, certify: false };
+    s.sign_copy(&to, &how).unwrap();
+    c.act(|m, w, cx| m.open_files(vec![to], w, cx));
+    c.shoot("signed");
+    c.run(Cmd::CheckSignatures);
+    c.shoot("signatures");
+    c.act(|m, w, cx| m.close_dialog(w, cx));
+    c.run(Cmd::Certificate);
+    c.shoot("certificate");
+    c.act(|m, w, cx| { m.close_dialog(w, cx); m.ask_signing(ids, None, w, cx) });
+    c.shoot("signing");
+}

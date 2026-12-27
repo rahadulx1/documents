@@ -8,10 +8,13 @@ description = "AxPDF's document service: opening, changing, searching and safely
 
 [dependencies]
 reader-core = { path = "../../engine/crates/core", features = ["system-fonts"] }
-reader-ops = { path = "../../engine/crates/ops" }
+reader-ops = { path = "../../engine/crates/ops", features = ["signing"] }
+reader-js = { path = "../../engine/crates/js" }
+regex = "1"
 reader-export = { path = "../../engine/crates/export", features = ["edit"] }
 roxmltree = "0.21"
 png = "0.18"
 
 [dev-dependencies]
 tempfile = "3"
+flate2 = "1"

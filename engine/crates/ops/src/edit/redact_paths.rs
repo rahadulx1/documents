@@ -48,6 +48,10 @@ impl PathBuild {
             self.clip = Some(op);
             return;
         }
+        // AxPDF: a line without a start draws nothing, so nothing of it is kept.
+        if self.subs.is_empty() && !matches!(op.operator.as_str(), "m" | "re") {
+            return;
+        }
         if start {
             self.subs.push(Sub { ops: Vec::new(), geom: BezPath::new() });
         }
@@ -159,7 +163,9 @@ impl PathBuild {
             if fills || clip.is_some() {
                 let mut pieces: Vec<Vec<Point>> = contours.iter().map(|(c, _)| c.clone()).collect();
                 for r in rects {
-                    pieces = pieces.iter().flat_map(|c| outside_polygon(c, r)).collect();
+                    // AxPDF: a piece clear of the rectangle stays whole, and slivers without area go:
+                    // cutting every piece up to four ways multiplied them with each rectangle.
+                    pieces = pieces.into_iter().flat_map(|c| if reaches(&c, r) { outside_polygon(&c, r) } else { vec![c] }).collect();
                 }
                 for c in pieces.iter().filter(|c| c.len() >= 3) {
                     polys.extend(contour_ops(c, true, back));
@@ -250,9 +256,21 @@ fn regions(r: &[f64; 4]) -> [Vec<Half>; 4] {
     ]
 }
 
+/// AxPDF: whether the box around `c` overlaps `r` by any area.
+fn reaches(c: &[Point], r: &[f64; 4]) -> bool {
+    let b = c.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]);
+    b[0] < r[2] && b[2] > r[0] && b[1] < r[3] && b[3] > r[1]
+}
+
+/// AxPDF: whether a cut piece has any width and height.
+fn has_area(c: &[Point]) -> bool {
+    let b = c.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]);
+    c.len() >= 3 && b[2] - b[0] > 1e-6 && b[3] - b[1] > 1e-6
+}
+
 /// The parts of polygon `c` outside `r`, one per region it reaches.
 fn outside_polygon(c: &[Point], r: &[f64; 4]) -> Vec<Vec<Point>> {
-    regions(r).iter().map(|reg| reg.iter().fold(c.to_vec(), |poly, h| clip_half(&poly, *h))).filter(|p| p.len() >= 3).collect()
+    regions(r).iter().map(|reg| reg.iter().fold(c.to_vec(), |poly, h| clip_half(&poly, *h))).filter(|p| has_area(p)).collect()
 }
 
 /// Sutherland-Hodgman: polygon `poly` cut to half-plane `h`.

@@ -78,6 +78,10 @@ impl Dialog {
     pub fn text(self, label: impl Into<SharedString>, value: &str, cx: &mut Context<Main>) -> Self {
         self.field(label, value, |f| f, cx)
     }
+    /// Several lines.
+    pub fn lines(self, label: impl Into<SharedString>, value: &str, cx: &mut Context<Main>) -> Self {
+        self.field(label, value, Field::multi, cx)
+    }
     pub fn secret(self, label: impl Into<SharedString>, cx: &mut Context<Main>) -> Self {
         self.field(label, "", Field::secret, cx)
     }
@@ -114,6 +118,17 @@ impl Main {
             window.focus(&self.focus, cx);
             cx.notify();
         }
+    }
+    /// The Tab key among a dialog's fields.
+    pub fn next_row(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = &self.dialog else { return };
+        let all: Vec<FocusHandle> = d.rows.iter().filter_map(|r| if let Row::Text(_, f) = r { Some(f.read(cx).focus.clone()) } else { None }).collect();
+        if all.is_empty() {
+            return;
+        }
+        let now = all.iter().position(|f| f.is_focused(window));
+        let to = match now { Some(n) if back => (n + all.len() - 1) % all.len(), Some(n) => (n + 1) % all.len(), None => 0 };
+        window.focus(&all[to], cx);
     }
     pub fn press(&mut self, button: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.dialog.take() else { return };

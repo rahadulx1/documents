@@ -16,15 +16,16 @@ use x509_cert::{
 };
 use zeroize::Zeroizing;
 
-/// Generate a self-signed test certificate and its unencrypted PKCS#8 key in one PEM.
-pub fn create_local(name: &str) -> super::Result<Zeroizing<Vec<u8>>> {
+/// Generate a self-signed certificate and its PKCS#8 key in one PEM. AxPDF: the key locked with
+/// `password` unless that's empty.
+pub fn create_local(name: &str, password: &str) -> super::Result<Zeroizing<Vec<u8>>> {
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err("provide a signer name without control characters".into());
     }
-    let label = format!("{name} (self-signed test)");
+    let label = format!("{name} (self-signed)");
     if label.chars().count() > 64 {
-        return Err("use at most 45 characters for the signer name".into());
+        return Err("use at most 50 characters for the signer name".into());
     }
     // RFC 4514's hex form keeps punctuation in the name inside a single UTF-8 attribute.
     let subject: Name = format!("CN=#{}", hex::encode(label.to_der()?)).parse()?;
@@ -44,6 +45,10 @@ pub fn create_local(name: &str) -> super::Result<Zeroizing<Vec<u8>>> {
     builder.add_extension(&ExtendedKeyUsage(vec![super::DOCUMENT_SIGNING[0]]))?;
     let certificate = builder.build::<_, DerSignature>(&key)?;
     let mut pem = Zeroizing::new(certificate.to_pem(LineEnding::LF)?.into_bytes());
-    pem.extend_from_slice(key.to_pkcs8_pem(LineEnding::LF)?.as_bytes());
+    if password.is_empty() {
+        pem.extend_from_slice(key.to_pkcs8_pem(LineEnding::LF)?.as_bytes());
+    } else {
+        pem.extend_from_slice(key.to_pkcs8_encrypted_pem(password, LineEnding::LF)?.as_bytes());
+    }
     Ok(pem)
 }

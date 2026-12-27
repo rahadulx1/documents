@@ -1,5 +1,42 @@
 # Changes
 
+## [0.4.0] - 2026-12-27
+
+Forms, redaction, passwords and signatures. 0.3.0 was held back by a failed test on Windows, so it was never published; this is the first published preview and has everything listed under 0.3.0 and 0.2.0 too.
+
+### Forms
+- Fill in text, tick boxes, radio buttons, drop-downs and lists on the page, with the mouse or with Tab, Space and the arrows.
+- Make forms: add, move, resize, copy, line up, name and delete fields, set their tab order, or have AxPDF find the places to fill in on a page.
+- Read data from and write it to XFDF and CSV; clear a form; flatten it into the page.
+- Sums and checks that a form makes with the usual built-in functions work.
+
+### Redaction and hidden data
+- Mark words, areas or whole pages, or find and mark words, email addresses, phone, card and bank account numbers, dates and web addresses.
+- Applying takes the content out, not just out of sight: letters, unseen text over scans, parts of pictures and drawings, comments, and the same words in properties and bookmarks. Saving then writes the whole file new, without its earlier versions, and reads it back to check.
+- Hidden data lists what a document holds besides its pages, and removes what you choose.
+
+### Passwords
+- Protect a document with AES-256, with a password to open it and another to limit printing, copying, changing and commenting; remove protection.
+- A document's own limits are respected, and lifted with its permissions password.
+
+### Signatures
+- Draw or type your signature, or use a picture of it, and place it on a page.
+- Sign with a certificate from a file or from this computer, or make one yourself; visibly or not; with the time confirmed by a time service if you want.
+- Signatures are checked when a document opens, and a document changed after signing is always reported.
+
+### Fixed
+- On Windows, a save cut off at the wrong moment could leave no file under its name. The file is now replaced in one step.
+- Redacting a detailed drawing could take many minutes.
+
+### Known limits
+- Buttons and custom scripts in forms don't run.
+- Marks for redaction aren't kept in the file: apply them before you close it.
+- Hidden layers are listed but can't be removed.
+- Files attached to a document aren't searched when redacting; you are told they are there.
+- A signed document can't be saved over with changes its signature doesn't allow. Save a copy instead.
+- When a document opened without its permissions password has to be written new, that password is lost.
+- A certificate you made yourself is shown as not confirmed, because nobody else vouches for it.
+
 ## [0.3.0] - 2026-12-27
 
 Editing what is on the page. 0.2.0's Windows installer failed to build, so 0.2.0 was never published; this is the first published preview and has everything listed under it too.

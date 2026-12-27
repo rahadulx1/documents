@@ -26,7 +26,7 @@ x509-ocsp = { version = "0.3.0-rc.1", optional = true }
 x509-cert = { version = "0.3", features = ["builder"] }
 p12-keystore = "0.4.3"
 pem-rfc7468 = { version = "1", features = ["alloc"] }
-pkcs8 = { version = "0.11", features = ["encryption"] }
+pkcs8 = { version = "0.11", features = ["encryption", "getrandom"] }
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 p256 = "0.14"
 p384 = "0.14"

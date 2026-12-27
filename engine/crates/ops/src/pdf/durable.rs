@@ -120,15 +120,14 @@ pub fn sweep(dest: &Path) {
 /// which keeps its own 0600 rather than take the link target's permissions; a new `dest` gets
 /// what a file created there would (0666 less the umask).
 ///
-/// On Windows a file `dest` is replaced with `ReplaceFileW`, which keeps its ACL, attributes and
-/// alternate streams (its Zone identifier, the Mark of the Web), as Office's saves do; if that
-/// refuses, the steps below.
+/// AxPDF: on Windows `tmp` first takes `dest`'s permissions, attributes and Zone identifier (the
+/// Mark of the Web), then replaces it in one rename. `ReplaceFileW` would carry them over itself,
+/// but moves the old file away before the new one in: killed between the two, it left no file at
+/// `dest`.
 pub fn replace(tmp: &Path, dest: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    if std::fs::symlink_metadata(dest).is_ok_and(|m| m.is_file()) && open_nofollow(tmp).is_ok() && windows::replace_file(tmp, dest).is_ok() {
-        // Flushed as a rename with write-through is (best effort: a read-only file can't be).
-        let _ = std::fs::OpenOptions::new().write(true).open(dest).and_then(|f| sync_file(&f));
-        return Ok(());
+    if std::fs::symlink_metadata(dest).is_ok_and(|m| m.is_file()) && open_nofollow(tmp).is_ok() {
+        windows::take_after(tmp, dest);
     }
     let f = open_nofollow(tmp)?;
     match std::fs::symlink_metadata(dest) {
@@ -239,9 +238,8 @@ mod windows {
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
-    };
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, SetFileSecurityW};
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileAttributesW};
 
     /// `path` as a NUL-terminated wide string for the raw Win32 calls below. `std`'s file calls
     /// prefix a path over MAX_PATH (260) with `\\?\` themselves; these must, or a file that
@@ -272,13 +270,37 @@ mod windows {
         out
     }
 
-    pub fn replace_file(tmp: &Path, dest: &Path) -> io::Result<()> {
-        let (t, d) = (wide(tmp), wide(dest));
-        // SAFETY: NUL-terminated wide paths that outlive the call; no backup file, no reserved arguments.
-        let ok = unsafe {
-            ReplaceFileW(d.as_ptr(), t.as_ptr(), std::ptr::null(), REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, std::ptr::null(), std::ptr::null())
+    /// AxPDF: give `tmp` what `dest` has besides its contents. Best effort: a disk without them
+    /// (FAT) or a file we may not ask about keeps the folder's defaults.
+    pub fn take_after(tmp: &Path, dest: &Path) {
+        // The Mark of the Web first, while `tmp` is surely ours to write.
+        let zone = |p: &Path| {
+            let mut s = p.as_os_str().to_os_string();
+            s.push(":Zone.Identifier");
+            std::path::PathBuf::from(s)
         };
-        if ok != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+        if let Ok(mark) = std::fs::read(zone(dest)) {
+            let _ = std::fs::write(zone(tmp), mark);
+        }
+        let (t, d) = (wide(tmp), wide(dest));
+        let mut need = 0u32;
+        // SAFETY: NUL-terminated wide paths that outlive the calls; the buffer is as long as said,
+        // and aligned for the descriptor's pointers.
+        unsafe {
+            GetFileSecurityW(d.as_ptr(), DACL_SECURITY_INFORMATION, std::ptr::null_mut(), 0, &mut need);
+            let mut buf = vec![0u64; (need as usize).div_ceil(8)];
+            if need > 0 && GetFileSecurityW(d.as_ptr(), DACL_SECURITY_INFORMATION, buf.as_mut_ptr().cast(), need, &mut need) != 0 {
+                SetFileSecurityW(t.as_ptr(), DACL_SECURITY_INFORMATION, buf.as_mut_ptr().cast());
+            }
+        }
+        if let Ok(m) = std::fs::symlink_metadata(dest) {
+            // Hidden, system, archive, not indexed: what a person sets on a file.
+            let a = std::os::windows::fs::MetadataExt::file_attributes(&m) & (0x2 | 0x4 | 0x20 | 0x2000);
+            if a != 0 {
+                // SAFETY: a NUL-terminated wide path that outlives the call.
+                unsafe { SetFileAttributesW(t.as_ptr(), a) };
+            }
+        }
     }
 
     pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {

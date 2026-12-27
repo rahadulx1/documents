@@ -167,10 +167,30 @@ fn a_save_cut_short_leaves_a_whole_file() {
         std::thread::sleep(std::time::Duration::from_millis(60 + d.roll(140) as u64));
         child.kill().unwrap();
         child.wait().unwrap();
-        let mut now = Session::open(&path, None).unwrap_or_else(|_| panic!("round {round}: the file no longer opens"));
+        let mut now = Session::open(&path, None).unwrap_or_else(|e| {
+            let there: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|f| (f.file_name(), f.metadata().map(|m| m.len()).ok())).collect();
+            panic!("round {round}: the file no longer opens: {e:?}; its folder holds {there:?}")
+        });
         let n = look(&mut now)[0].2.len();
         assert!(n >= notes, "round {round}: saved notes were lost ({notes}, then {n})");
         notes = n;
     }
     assert!(notes > 0, "nothing was ever saved");
+}
+
+/// Windows marks files from the internet; a save must not wash that off.
+#[cfg(windows)]
+#[test]
+fn a_save_keeps_the_mark_of_the_web() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    let mut s = Session::from_bytes(blank_pdf(300.0, 400.0)).unwrap();
+    s.save(Some(&path), SaveKind::Normal).unwrap();
+    let zone = dir.path().join("a.pdf:Zone.Identifier");
+    std::fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    for kind in [SaveKind::Normal, SaveKind::Compact] {
+        s.apply(note(0, "kept".into())).unwrap();
+        s.save(None, kind).unwrap();
+        assert!(std::fs::read_to_string(&zone).unwrap().contains("ZoneId=3"));
+    }
 }

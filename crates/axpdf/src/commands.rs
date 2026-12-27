@@ -38,6 +38,29 @@ pub enum Tool {
     AddText,
     Link,
     CropPicture,
+    /// Choose and change form fields.
+    Form,
+    NewField(crate::forms::NewField),
+    Redact,
+    Sign,
+    SignBox,
+}
+
+impl Tool {
+    /// Whether it adds or changes comments.
+    pub fn comments(self) -> bool {
+        matches!(self, Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly | Tool::Note | Tool::TextBox | Tool::Ink | Tool::Line | Tool::Arrow | Tool::Rect | Tool::Ellipse | Tool::Stamp | Tool::Eraser | Tool::Sign)
+    }
+}
+
+impl Cmd {
+    /// Whether it changes what the document holds, comments and pages aside.
+    pub fn changes(self) -> bool {
+        use Cmd::*;
+        matches!(self, Use(Tool::Edit | Tool::AddText | Tool::Link | Tool::Crop | Tool::Form | Tool::NewField(_) | Tool::Redact)
+            | Uncrop | PaperSize | HeaderFooter | PageNumbers | Watermark | ImageMark | RemoveMarks | AddPicture | Paste | Replace | Spelling
+            | FlattenForm | FieldSetup | DuplicateField | TabOrder | FindFields | RedactFind | RedactPages | RedactApply | HiddenData | Password | RemovePassword)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +155,29 @@ pub enum Cmd {
     Cut,
     Paste,
     Escape,
+    NextField,
+    PreviousField,
+    UseField,
+    HighlightFields,
+    ClearForm,
+    FlattenForm,
+    ExportForm,
+    ImportForm,
+    FieldSetup,
+    DuplicateField,
+    TabOrder,
+    FindFields,
+    RedactFind,
+    RedactPages,
+    RedactClear,
+    RedactApply,
+    HiddenData,
+    Password,
+    RemovePassword,
+    MySignature,
+    PlaceSignature,
+    Certificate,
+    CheckSignatures,
 }
 
 /// The one action every menu item and shortcut sends.
@@ -194,12 +240,15 @@ pub const KEYS: &[(&str, Cmd)] = &[
     ("f11", Cmd::FullScreen),
     ("f1", Cmd::Shortcuts),
     ("escape", Cmd::Escape),
+    ("tab", Cmd::NextField),
+    ("shift-tab", Cmd::PreviousField),
+    ("space", Cmd::UseField),
 ];
 
 pub fn bind(cx: &mut App) {
     // Keys that also mean something in a text field are the field's while it has the focus.
     let keys = KEYS.iter().map(|(k, c)| {
-        let plain = !k.contains("secondary-") && !k.contains("ctrl-") && !k.starts_with('f') && *c != Cmd::Escape;
+        let plain = !k.contains("secondary-") && !k.contains("ctrl-") && !k.starts_with('f') && !matches!(c, Cmd::Escape | Cmd::NextField | Cmd::PreviousField);
         let shared = matches!(c, Cmd::Undo | Cmd::Redo | Cmd::Copy | Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::RotateLeft | Cmd::RotateRight);
         key(k, Run(*c), if plain || shared { "Main && !Field" } else { "Main" }, cx)
     }).collect::<Vec<_>>();
@@ -256,7 +305,7 @@ pub fn name_of(c: Cmd) -> &'static str {
         Cmd::ZoomIn => "Zoom in", Cmd::ZoomOut => "Zoom out", Cmd::ActualSize => "Actual size", Cmd::FitPage => "Fit page", Cmd::FitWidth => "Fit width",
         Cmd::Sidebar => "Sidebar", Cmd::NextTab => "Next document", Cmd::PreviousTab => "Previous document", Cmd::Properties => "Document properties",
         Cmd::AddBookmark => "Add bookmark", Cmd::RotateLeft => "Turn page left", Cmd::RotateRight => "Turn page right",
-        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "This list", Cmd::Escape => "Cancel",
+        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "This list", Cmd::Escape => "Cancel", Cmd::NextField => "Next form field", Cmd::PreviousField => "Previous form field", Cmd::UseField => "Tick or open the form field, or next page",
         _ => "",
     }
 }
@@ -270,6 +319,7 @@ pub fn menus() -> Vec<Menu> {
         menu("File", vec![i("Open…", Cmd::Open), i("New Window", Cmd::NewWindow), line(), i("Save", Cmd::Save), i("Save As…", Cmd::SaveAs), line(), i("Print…", Cmd::Print), i("Properties…", Cmd::Properties), line(), i("Close", Cmd::Close)]),
         menu("Edit", vec![i("Undo", Cmd::Undo), i("Redo", Cmd::Redo), line(), i("Cut", Cmd::Cut), i("Copy", Cmd::Copy), i("Paste", Cmd::Paste), i("Select All", Cmd::SelectAll), line(), i("Find…", Cmd::Find), i("Find Next", Cmd::FindNext), i("Find Previous", Cmd::FindPrevious), i("Find and Replace…", Cmd::Replace), line(), i("Edit Content", Cmd::Use(Tool::Edit)), i("Check Spelling…", Cmd::Spelling)]),
         menu("View", vec![i("Zoom In", Cmd::ZoomIn), i("Zoom Out", Cmd::ZoomOut), i("Actual Size", Cmd::ActualSize), i("Fit Width", Cmd::FitWidth), i("Fit Page", Cmd::FitPage), line(), i("Sidebar", Cmd::Sidebar), i("Dark Pages", Cmd::DarkPages), i("Split View", Cmd::SplitView), i("Full Screen", Cmd::FullScreen)]),
+        menu("Protect", vec![i("Mark for Redaction", Cmd::Use(Tool::Redact)), i("Find and Mark…", Cmd::RedactFind), i("Apply Redaction…", Cmd::RedactApply), i("Hidden Data…", Cmd::HiddenData), line(), i("Password…", Cmd::Password), i("Remove Password", Cmd::RemovePassword), line(), i("Place My Signature", Cmd::PlaceSignature), i("Sign with Certificate…", Cmd::Certificate), i("Check Signatures…", Cmd::CheckSignatures)]),
         menu("Go", vec![i("Next Page", Cmd::Next), i("Previous Page", Cmd::Previous), i("First Page", Cmd::First), i("Last Page", Cmd::Last), i("Go to Page…", Cmd::GoTo), line(), i("Back", Cmd::Back), i("Forward", Cmd::Forward)]),
         menu("Help", vec![i("Keyboard Shortcuts", Cmd::Shortcuts)]),
     ]

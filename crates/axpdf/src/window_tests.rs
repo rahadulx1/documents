@@ -430,3 +430,163 @@ fn every_match_is_replaced_and_undone_together(cx: &mut TestAppContext) {
     w.run(Cmd::Undo);
     assert_eq!(page_words(&w).trim(), "one two one");
 }
+
+pub fn form_file(dir: &Path) -> PathBuf {
+    use axpdf_document::ops::edit::form_author::{ChoiceOption, FieldKindSpec, FieldSpec};
+    let path = file(dir, "form.pdf", &["A form", "More"]);
+    let mut s = Session::open(&path, None).ok().unwrap();
+    let f = |name: &str, page: usize, y: f64, h: f64, kind: FieldKindSpec| FieldSpec { name: name.into(), label: None, page, rect: [100.0, y, 300.0, y + h], kind, read_only: false, required: name == "name", hidden: false, no_export: false, look: Default::default() };
+    let text = |multiline: bool| FieldKindSpec::Text { multiline, password: false, comb: false, max_len: Some(12).filter(|_| !multiline), default: None };
+    let o = |e: &str, d: &str| ChoiceOption { export: e.into(), display: Some(d.into()) };
+    s.apply(Op::AddFields { specs: vec![
+        f("name", 0, 150.0, 20.0, text(false)), f("agree", 0, 190.0, 16.0, FieldKindSpec::Check { on_state: "Yes".into(), checked: false, style: Default::default() }),
+        f("land", 0, 230.0, 20.0, FieldKindSpec::Combo { options: vec![o("no", "Norway"), o("se", "Sweden")], editable: false, selected: None }),
+        f("notes", 1, 150.0, 60.0, text(true)),
+    ] }).unwrap();
+    s.save(None, SaveKind::Normal).unwrap();
+    path
+}
+
+impl Win<'_> {
+    fn click(&mut self, p: Point<Pixels>) {
+        self.cx.simulate_mouse_down(p, MouseButton::Left, Modifiers::default());
+        self.cx.simulate_mouse_up(p, MouseButton::Left, Modifiers::default());
+        self.idle();
+    }
+    fn value(&self, name: &str) -> String {
+        self.main.read_with(self.cx, |m, _| m.tab().unwrap().form.fields.as_ref().unwrap().iter().find(|f| f.name == name).map_or("no such field".into(), |f| axpdf_document::forms::text_of(&f.value)))
+    }
+    /// Fill in the dialog's `n`th text row.
+    fn answer(&mut self, n: usize, text: &str) {
+        self.main.update(self.cx, |m, cx| {
+            let f = m.dialog.as_ref().expect("a dialog").rows.iter().filter_map(|r| if let crate::dialog::Row::Text(_, f) = r { Some(f.clone()) } else { None }).nth(n).unwrap();
+            f.update(cx, |f, cx| f.set(text, cx));
+        });
+    }
+    fn first(&self) -> String {
+        self.main.read_with(self.cx, |m, _| { let t = m.doc().unwrap().text_page(0).unwrap(); t.text_range(0..t.chars.len()) })
+    }
+}
+
+#[gpui::test]
+fn a_form_is_filled_in_with_the_mouse_and_the_keyboard(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = form_file(dir.path());
+    let mut w = open(cx, dir.path(), vec![path.clone()]);
+    w.until("the form is read", |m| m.tab().is_some_and(|t| t.form.fields.is_some()));
+    let at = w.at(0, 150.0, 160.0);
+    w.click(at);
+    assert!(w.main.read_with(w.cx, |m, _| m.filling.is_some()), "typing in it");
+    w.cx.simulate_input("Ann Examples of Oslo");
+    w.cx.simulate_keystrokes("tab");
+    w.idle();
+    w.until("the name is in, as long as it may be", |m| m.tab().unwrap().form.fields.as_ref().unwrap()[0].value == axpdf_document::ops::edit::forms::Value::Text("Ann Examples".into()));
+    w.cx.simulate_keystrokes("space");
+    w.idle();
+    w.cx.simulate_keystrokes("tab space down enter");
+    w.idle();
+    w.cx.simulate_keystrokes("tab");
+    w.cx.simulate_input("On another page");
+    // Saving keeps what is still being typed.
+    w.run(Cmd::Save);
+    w.until("the form is read again", |m| m.tab().unwrap().form.fields.as_ref().unwrap().iter().any(|f| axpdf_document::forms::text_of(&f.value) == "On another page"));
+    assert_eq!((w.value("agree").as_str(), w.value("land").as_str()), ("Yes", "se"));
+    let mut s = Session::open(&path, None).ok().unwrap();
+    assert_eq!(s.fields().unwrap().iter().map(|f| axpdf_document::forms::text_of(&f.value)).collect::<Vec<_>>(), ["Ann Examples", "Yes", "se", "On another page"]);
+}
+
+#[gpui::test]
+fn fields_are_drawn_named_moved_and_deleted(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = form_file(dir.path());
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.facts(0);
+    w.run(Cmd::FitPage);
+    w.run(Cmd::Use(Tool::NewField(crate::forms::NewField::Combo)));
+    let (a, b) = (w.at(0, 100.0, 400.0), w.at(0, 260.0, 420.0));
+    w.drag(a, b);
+    w.answer(0, "name");
+    w.cx.dispatch_action(crate::dialog::Press(0));
+    assert!(w.main.read_with(w.cx, |m, _| m.dialog.as_ref().unwrap().wrong.is_some()), "that name is taken");
+    w.answer(0, "colour");
+    w.answer(2, "Red\nGreen");
+    w.press(0);
+    let named = |m: &Main, n: &str| m.tab().unwrap().form.fields.as_ref().and_then(|f| f.iter().find(|f| f.name == n).map(|f| f.widgets[0].rect));
+    w.until("it's there, and held", move |m| named(m, "colour").is_some() && m.held().len() == 1);
+    let (a, b) = (w.at(0, 180.0, 410.0), w.at(0, 200.0, 460.0));
+    w.drag(a, b);
+    w.until("it moved", move |m| named(m, "colour").is_some_and(|r| (r[0] - 120.0).abs() < 1.5 && (r[1] - 450.0).abs() < 1.5) && m.held().len() == 1);
+    w.run(Cmd::DuplicateField);
+    w.until("there are two", move |m| named(m, "colour 2").is_some() && m.held().len() == 1);
+    w.run(Cmd::Delete);
+    w.until("there is one", move |m| named(m, "colour 2").is_none() && named(m, "colour").is_some());
+    w.run(Cmd::FlattenForm);
+    w.until("none are left", |m| m.tab().unwrap().form.fields.as_ref().is_some_and(|f| f.is_empty()));
+}
+
+#[gpui::test]
+fn marks_are_redacted_only_when_applied(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha secret bravo", "charlie"]);
+    let mut w = open(cx, dir.path(), vec![path.clone()]);
+    w.facts(0);
+    w.run(Cmd::RedactFind);
+    w.answer(0, "SECRET");
+    w.press(0);
+    w.until("it's marked", |m| m.tab().unwrap().marks.len() == 1);
+    assert!(w.first().contains("secret"));
+    // A click takes a mark away, a drag across the page makes one.
+    w.run(Cmd::Use(Tool::Redact));
+    let r = w.main.read_with(w.cx, |m, _| m.tab().unwrap().marks[0].1);
+    let p = w.at(0, (r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+    w.click(p);
+    assert!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().marks.is_empty()));
+    let (a, b) = (w.at(0, r[0] - 1.0, r[1] - 12.0), w.at(0, r[2] + 1.0, r[3] + 4.0));
+    w.drag(a, b);
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().marks.len()), 1);
+    w.run(Cmd::RedactApply);
+    w.press(0);
+    assert!(!w.first().contains("secret") && w.first().contains("alpha") && w.first().contains("bravo"), "{}", w.first());
+    w.run(Cmd::Undo);
+    assert!(w.first().contains("secret"));
+    w.run(Cmd::Redo);
+    w.run(Cmd::Save);
+    let s = Session::open(&path, None).ok().unwrap();
+    let t = s.document().text_page(0).unwrap();
+    assert!(!t.text_range(0..t.chars.len()).contains("secret"));
+}
+
+#[gpui::test]
+fn what_an_author_forbids_is_asked_about(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha"]);
+    let mut s = Session::open(&path, None).ok().unwrap();
+    s.save(None, SaveKind::Encrypt(axpdf_document::ops::edit::EncryptOptions { user_password: String::new(), owner_password: "master".into(), print: true, print_high_quality: true, modify: false, copy: false, annotate: true, fill_forms: true, accessibility: true, assemble: false, encrypt_metadata: true })).unwrap();
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::Use(Tool::Edit));
+    assert!(w.main.read_with(w.cx, |m, _| m.dialog.is_some() && m.tool == Tool::Select));
+    w.answer(0, "master");
+    w.press(0);
+    w.until("it opens again", |m| m.tabs.len() == 1 && matches!(m.tabs[0].state, State::Ready));
+    w.run(Cmd::Use(Tool::Edit));
+    assert!(w.main.read_with(w.cx, |m, _| m.dialog.is_none() && m.tool == Tool::Edit));
+}
+
+#[gpui::test]
+fn a_drawn_signature_is_placed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.facts(0);
+    w.run(Cmd::FitPage);
+    w.run(Cmd::PlaceSignature);
+    w.until("the pad shows", |m| m.pad.is_some());
+    let a = w.main.read_with(w.cx, |m, _| m.pad.as_ref().unwrap().area().origin);
+    w.drag(a + point(px(40.), px(90.)), a + point(px(240.), px(60.)));
+    w.main.update_in(w.cx, |m, w, cx| m.keep_pad(w, cx));
+    assert!(w.main.read_with(w.cx, |m, _| m.pad.is_none() && m.tool == Tool::Sign), "the signature is ready");
+    let p = w.at(0, 300.0, 500.0);
+    w.click(p);
+    w.until("it's on the page", |m| m.doc().unwrap().annots(0).iter().any(|a| a.subtype == "Stamp"));
+    assert!(dir.path().join("signature.json").exists(), "kept for next time");
+}

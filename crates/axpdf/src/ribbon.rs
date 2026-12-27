@@ -4,6 +4,7 @@
 use crate::app::Main;
 use crate::commands::{Cmd, Panel, Run, Tool, keys_of};
 use crate::edit::Part;
+use crate::forms::NewField;
 use crate::layout::{Fit, Spread};
 use crate::theme::{Colors, Mode, icon};
 use gpui::{prelude::*, *};
@@ -39,6 +40,19 @@ const TABS: &[(&str, &[Group])] = &[
         Group("Files", &[Item("Extract", "ax_page_extract", Cmd::Extract), Item("Split", "ax_split", Cmd::Split), Item("Join files", "ax_merge", Cmd::Merge)]),
         Group("Size", &[Item("Crop", "crop_32", Cmd::Use(Tool::Crop)), Item("Undo crop", "arrow_reset_32", Cmd::Uncrop), Item("Page size", "page_fit_24", Cmd::PaperSize)]),
         Group("Mark pages", &[Item("Header, footer", "document_header_footer_32", Cmd::HeaderFooter), Item("Numbers", "number_symbol_32", Cmd::PageNumbers), Item("Watermark", "ax_watermark", Cmd::Watermark), Item("Picture", "image_32", Cmd::ImageMark), Item("Remove marks", "eraser_24", Cmd::RemoveMarks)]),
+    ]),
+    ("Forms", &[
+        Group("Fill in", &[Item("Highlight", "text_effects_24", Cmd::HighlightFields), Item("Next field", "ax_next_field", Cmd::NextField), Item("Clear", "arrow_reset_32", Cmd::ClearForm)]),
+        Group("Data", &[Item("Import", "ax_page_import", Cmd::ImportForm), Item("Export", "arrow_export_24", Cmd::ExportForm), Item("Flatten", "ax_flatten", Cmd::FlattenForm)]),
+        Group("Design", &[Item("Edit fields", "ax_field_edit", Cmd::Use(Tool::Form)), Item("Find fields", "ax_field_find", Cmd::FindFields)]),
+        Group("Add", &[Item("Text", "textbox_32", Cmd::Use(Tool::NewField(NewField::Text))), Item("Check box", "checkbox_checked_24", Cmd::Use(Tool::NewField(NewField::Check))), Item("Radio", "ax_radio", Cmd::Use(Tool::NewField(NewField::Radio))), Item("Drop-down", "ax_dropdown", Cmd::Use(Tool::NewField(NewField::Combo))), Item("List", "list_24", Cmd::Use(Tool::NewField(NewField::List))), Item("Signature", "signature_32", Cmd::Use(Tool::NewField(NewField::Signature)))]),
+        Group("Set up", &[Item("Settings", "document_settings_20", Cmd::FieldSetup), Item("Duplicate", "copy_16", Cmd::DuplicateField), Item("Line up", "ax_line_up", Cmd::LineUp), Item("Tab order", "number_symbol_32", Cmd::TabOrder)]),
+    ]),
+    ("Protect", &[
+        Group("Redact", &[Item("Mark", "ax_redact", Cmd::Use(Tool::Redact)), Item("Find, mark", "search_32", Cmd::RedactFind), Item("Whole page", "document_one_page_32", Cmd::RedactPages), Item("Clear marks", "eraser_24", Cmd::RedactClear), Item("Apply", "checkmark_16", Cmd::RedactApply)]),
+        Group("Private", &[Item("Hidden data", "eye_off_16", Cmd::HiddenData)]),
+        Group("Password", &[Item("Protect", "lock_closed_32", Cmd::Password), Item("Remove", "ax_unlock", Cmd::RemovePassword)]),
+        Group("Sign", &[Item("Place mine", "signature_32", Cmd::PlaceSignature), Item("New", "ax_pencil", Cmd::MySignature), Item("Certificate", "ax_certificate", Cmd::Certificate), Item("Check", "ax_verify", Cmd::CheckSignatures)]),
     ]),
     ("View", &[
         Group("Pages", &[Item("One", "document_one_page_32", Cmd::Spread(Spread::One)), Item("Two", "layout_column_two_32", Cmd::Spread(Spread::Two)), Item("Book", "book_open_32", Cmd::Spread(Spread::Book))]),
@@ -85,6 +99,11 @@ impl Main {
             Cmd::Copy => (t.is_some_and(|t| t.sel.is_some() || t.content.held.is_some()), false),
             Cmd::Bold | Cmd::Italic | Cmd::AlignLeft | Cmd::AlignCenter | Cmd::AlignRight => (open && (self.typing.is_some() || t.is_some_and(|t| t.content.held.is_some())), self.look_is(c)),
             Cmd::Bigger | Cmd::Smaller | Cmd::SplitText | Cmd::JoinText | Cmd::LineUp => (open && (self.typing.is_some() || t.is_some_and(|t| t.content.held.is_some())), false),
+            Cmd::HighlightFields => (open, self.settings.highlight_fields),
+            Cmd::PlaceSignature => (open, self.tool == Tool::Sign),
+            Cmd::RedactApply | Cmd::RedactClear => (t.is_some_and(|t| !t.marks.is_empty()), false),
+            Cmd::RemovePassword => (s.is_some_and(|s| s.doc.is_encrypted()), false),
+            Cmd::FieldSetup | Cmd::DuplicateField => (t.is_some_and(|t| t.content.held.is_some()) && self.tool == Tool::Form, false),
             Cmd::Use(k) => (open, open && self.tool == k),
             Cmd::Spread(p) => (open, t.is_some_and(|t| t.layout.spread() == p)),
             Cmd::FitWidth => (open, t.is_some_and(|t| t.fit == Fit::Width)),

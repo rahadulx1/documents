@@ -26,6 +26,8 @@ pub struct Facts {
     pub text: Arc<TextPage>,
     pub links: Vec<PageLink>,
     pub annots: Arc<[PageAnnot]>,
+    /// Whether it has form fields.
+    pub fields: bool,
 }
 
 pub enum State {
@@ -58,6 +60,11 @@ pub struct Tab {
     pub files: Option<Arc<Vec<Attachment>>>,
     pub find: Find,
     pub content: crate::edit::Content,
+    pub form: crate::forms::Form,
+    /// Places marked to be taken out, not yet applied.
+    pub marks: Vec<(usize, [f64; 4])>,
+    /// What its signatures said when last checked.
+    pub signed: Option<Vec<axpdf_document::protect::Told>>,
     pub picked: Option<Picked>,
     /// Every comment, for the panel; read again after each change.
     pub comments: Option<Arc<Vec<crate::tools::Line>>>,
@@ -100,6 +107,10 @@ pub struct Main {
     pub replacing: bool,
     pub typing: Option<crate::edit::Typing>,
     pub grab: Option<crate::edit::Grab>,
+    pub filling: Option<crate::forms::Filling>,
+    pub pad: Option<crate::protect::Pad>,
+    pub signature: Option<axpdf_document::ops::edit::sign::Signature>,
+    pub plan: Option<crate::protect::Plan>,
     pub last_click: [f64; 2],
     /// Words the person said are right.
     pub spell_known: HashSet<String>,
@@ -171,7 +182,7 @@ impl Main {
         window.on_window_should_close(cx, move |w, cx| this.update(cx, |m, cx| m.may_quit(w, cx)).unwrap_or(true));
         let settings = Settings::load();
         let colors = Colors::of(settings.mode, window);
-        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
+        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -243,7 +254,7 @@ impl Main {
         let tab = Tab {
             id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread)),
             zoom: seen.as_ref().map_or(1.0, |s| s.zoom.clamp(MIN_ZOOM, MAX_ZOOM)), fit: seen.as_ref().map_or(Fit::Width, |s| s.fit), x: 0.0, y: 0.0,
-            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), picked: None, comments: None, gathering: false, busy: None, chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
+            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), form: Default::default(), marks: vec![], signed: None, picked: None, comments: None, gathering: false, busy: None, chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
         };
         self.tabs.push(tab);
         self.at = self.tabs.len() - 1;
@@ -284,9 +295,9 @@ impl Main {
     }
 
     fn read_outline(&mut self, id: u64, doc: Document, cx: &mut Context<Self>) {
-        let read = cx.background_executor().spawn(async move { (doc.outline(), doc.engine_pdf().map(|p| Inspector::from_engine(p).attachments()).unwrap_or_default()) });
+        let read = cx.background_executor().spawn(async move { { let look = doc.engine_pdf().map(Inspector::from_engine); (doc.outline(), look.as_ref().map(|i| i.attachments()).unwrap_or_default(), look.is_some_and(|i| i.signed())) } });
         cx.spawn(async move |this, cx| {
-            let (o, files) = read.await;
+            let (o, files, signed) = read.await;
             let o = Arc::new(o);
             let _ = this.update(cx, |m, cx| {
                 if let Some(t) = m.by_id(id) {
@@ -297,6 +308,9 @@ impl Main {
                     t.closed = closed;
                     t.files = Some(Arc::new(files));
                     t.outline = Some(o);
+                    if signed && t.signed.is_none() && t.path.is_some() && t.snap.as_ref().is_some_and(|s| !s.modified) {
+                        m.check_quietly(id);
+                    }
                     cx.notify();
                 }
             });
@@ -316,7 +330,7 @@ impl Main {
             let doc = doc.clone();
             let read = cx.background_executor().spawn(async move {
                 let text = doc.text_page(page).unwrap_or_else(|_| Arc::new(TextPage::empty(page, doc.page_size(page).unwrap_or(Size::new(0.0, 0.0)))));
-                Arc::new(Facts { text, links: doc.links(page), annots: doc.annots(page) })
+                Arc::new(Facts { text, links: doc.links(page), annots: doc.annots(page), fields: doc.form_fields(page) > 0 })
             });
             cx.spawn(async move |this, cx| {
                 let facts = read.await;
@@ -359,6 +373,7 @@ impl Main {
     pub fn select_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if i < self.tabs.len() && i != self.at {
             self.keep_typing(window, cx);
+            self.keep_filling(window, cx);
             self.leave_tab();
             self.at = i;
         }
@@ -368,6 +383,7 @@ impl Main {
     }
     pub fn close_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_typing(window, cx);
+        self.keep_filling(window, cx);
         let Some(t) = self.tabs.get(i) else { return };
         if !t.snap.as_ref().is_some_and(|s| s.modified) {
             return self.remove_tab(i, window, cx);
@@ -417,6 +433,7 @@ impl Main {
     /// Whether the window may close now; if not, asks about the first document with changes.
     pub fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.keep_typing(window, cx);
+        self.keep_filling(window, cx);
         match self.tabs.iter().position(|t| t.busy.is_some() || t.snap.as_ref().is_some_and(|s| s.modified)) {
             Some(i) if self.tabs[i].busy.is_some() => {
                 self.say("Still working. The window can close when it's done.", false, cx);
@@ -495,6 +512,8 @@ impl Main {
             Changed::Nothing => {}
         }
         t.content.stale(&snap.changed);
+        // They may lie on other pages now.
+        let unmarked = whole && !std::mem::take(&mut t.marks).is_empty();
         t.reading.clear();
         t.picked = None;
         if whole {
@@ -513,6 +532,9 @@ impl Main {
             }
         }
         t.snap = Some(snap);
+        if unmarked && self.toast.is_none() {
+            self.say("The pages changed, so the marks to redact were cleared", false, cx);
+        }
         if how != Changed::Nothing && self.tab().is_some_and(|t| t.id == id && t.find.open) {
             if self.replacing {
                 self.search(cx);
@@ -707,7 +729,12 @@ impl Main {
     // ---- Commands ----
 
     pub fn run(&mut self, c: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pad.is_some() {
+            if c == Cmd::Escape { self.close_pad(window, cx) }
+            return;
+        }
         if self.dialog.is_some() {
+            if matches!(c, Cmd::NextField | Cmd::PreviousField) { self.next_row(c == Cmd::PreviousField, window, cx) }
             if c == Cmd::Escape {
                 self.quitting = false;
                 self.close_dialog(window, cx);
@@ -721,6 +748,18 @@ impl Main {
             if c == Cmd::Escape {
                 return;
             }
+        }
+        if !matches!(c, Cmd::ZoomIn | Cmd::ZoomOut | Cmd::NextField | Cmd::PreviousField) && self.filling.is_some() {
+            // Escape leaves the field as it was.
+            if c == Cmd::Escape {
+                self.filling = None;
+                window.focus(&self.focus, cx);
+                return cx.notify();
+            }
+            self.keep_filling(window, cx);
+        }
+        if !self.may(c, window, cx) {
+            return;
         }
         match c {
             Cmd::Open => return self.ask_files("Open", true, window, cx, |m, f, w, cx| m.open_files(f, w, cx)),
@@ -798,6 +837,8 @@ impl Main {
             Cmd::Find => self.open_find(window, cx),
             Cmd::FindNext => self.find_step(false, cx),
             Cmd::FindPrevious => self.find_step(true, cx),
+            Cmd::NextField | Cmd::PreviousField => self.next_field(c == Cmd::PreviousField, window, cx),
+            Cmd::UseField => if !self.press_field(window, cx) { return self.run(Cmd::Next, window, cx) },
             Cmd::GoTo => {
                 let f = self.page_field.clone();
                 f.update(cx, |f, cx| f.set((page + 1).to_string(), cx));
@@ -836,6 +877,7 @@ impl Main {
             Cmd::Use(tool) => {
                 self.tool = if self.tool == tool { Tool::Select } else { tool };
                 self.draft = None;
+                self.plan = None;
                 if let Some(t) = self.tab_mut() {
                     t.content.held = None;
                     t.picked = None;
@@ -859,6 +901,7 @@ impl Main {
                 window.focus(&self.focus, cx);
             }
             c if self.edit_command(c, window, cx) => {}
+            c if self.form_command(c, window, cx) || self.protect_command(c, window, cx) => {}
             c => drop(self.organise(c, window, cx) || self.share_comments(c, window, cx)),
         }
         cx.notify();
@@ -1007,6 +1050,7 @@ impl Render for Main {
             .child(self.status_bar(c, cx))
             .children(self.toast.clone().map(|(t, bad, _)| div().absolute().bottom(px(44.)).left_0().right_0().flex().justify_center()
                 .child(div().px_4().py_2().max_w(px(560.)).rounded_lg().shadow_lg().bg(if bad { c.danger } else { c.text }).text_color(c.surface).child(t))))
+            .children(self.pad_view(c, cx))
             .children(self.dialog_view(c, cx))
     }
 }

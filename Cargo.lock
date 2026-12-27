@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "axpdf"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "axpdf_document",
@@ -563,10 +563,13 @@ dependencies = [
 name = "axpdf_document"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "png",
  "reader-core",
  "reader-export",
+ "reader-js",
  "reader-ops",
+ "regex",
  "roxmltree",
  "tempfile",
 ]
@@ -5201,6 +5204,7 @@ dependencies = [
  "aes-gcm",
  "cbc 0.2.1",
  "der",
+ "getrandom 0.4.3",
  "pbkdf2 0.13.0",
  "rand_core 0.10.1",
  "scrypt",
@@ -5216,6 +5220,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
 dependencies = [
  "der",
+ "getrandom 0.4.3",
  "pkcs5",
  "rand_core 0.10.1",
  "spki",

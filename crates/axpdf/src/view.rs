@@ -75,9 +75,10 @@ impl Main {
         let cursor = match (self.tool, &self.drag) {
             (_, Some(Drag::Pan { .. })) => CursorStyle::ClosedHand,
             (Tool::Hand, _) => CursorStyle::OpenHand,
-            (Tool::Edit, _) => CursorStyle::Arrow,
+            (Tool::Edit | Tool::Form, _) => CursorStyle::Arrow,
             (Tool::AddText, _) => CursorStyle::IBeam,
             (Tool::Select, _) => match at {
+                Some((p, q)) if self.field_at(p, q).is_some() => CursorStyle::PointingHand,
                 Some((p, q)) if self.link_at(p, q).is_some() => CursorStyle::PointingHand,
                 Some((p, q)) if self.comment_at(p, q).is_some() => CursorStyle::Arrow,
                 Some((p, q)) if self.tab().and_then(|t| t.facts.get(&p)).is_some_and(|f| f.text.char_at(q).is_some()) => CursorStyle::IBeam,
@@ -103,6 +104,7 @@ impl Main {
             .children(self.find_bar(c, cx))
             .children(self.tool_overlay(c, cx))
             .children(self.typing_view(c, cx))
+            .children(self.filling_view(c, cx))
             .into_any_element()
     }
 
@@ -179,6 +181,16 @@ impl Main {
             });
             self.read_parts(pages.clone(), cx);
         }
+        if let Some(t) = self.tab() {
+            let (zoom, y) = (t.zoom, t.y);
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| for p in pages.clone() {
+                let r = t.layout.place(p, zoom, wide);
+                let place = |q: [f64; 4]| Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32)));
+                self.paint_marks(p, &place, c, window);
+                if self.tool != Tool::Form { self.paint_fields(p, &place, c, window) }
+            });
+        }
+        self.read_form(pages.clone());
         if let Some((y, h)) = self.bar() {
             let at = Bounds::new(point(b.right() - px(10.), b.top() + px(y as f32 + 2.)), size(px(7.), px(h as f32 - 4.)));
             window.paint_quad(fill(at, c.muted.opacity(if matches!(self.drag, Some(Drag::Bar { .. })) { 0.9 } else { 0.5 })).corner_radii(px(4.)));
@@ -216,6 +228,7 @@ impl Main {
         // What was being typed on the page is kept by a click elsewhere.
         let typed = self.typing.is_some();
         self.keep_typing(window, cx);
+        self.keep_filling(window, cx);
         window.focus(&self.focus, cx);
         // Or the window would take the keyboard back from the card a click opens.
         window.prevent_default();
@@ -228,17 +241,26 @@ impl Main {
         }
         let Some((page, p)) = self.page_point(e.position) else { return };
         self.last_click = [p.x as f64, p.y as f64];
-        match self.tool {
-            Tool::Edit | Tool::Link => self.edit_down(page, p, e, window, cx),
+        let tool = self.tool;
+        match tool {
+            Tool::Edit | Tool::Link | Tool::Form => self.edit_down(page, p, e, window, cx),
             Tool::AddText if typed => {}
             Tool::AddText => if self.on_page(page, p) { self.start_text(page, p, "", window, cx) },
+            Tool::Select | Tool::Hand if self.field_down(page, p, window, cx) => {}
             Tool::Hand => self.start_pan(e.position),
             Tool::Stamp => self.place_stamp(page, [p.x as f64, p.y as f64], cx),
+            Tool::Sign => self.place_signature(page, [p.x as f64, p.y as f64], cx),
+            Tool::Redact if self.unmark(page, [p.x as f64, p.y as f64]) => {}
+            // From a letter it follows the text; from anywhere else it draws a box.
+            Tool::Redact if self.tab().and_then(|t| t.facts.get(&page)).is_none_or(|f| f.text.char_at(p).is_none()) => if self.on_page(page, p) {
+                self.start_draft(page, p, window, cx);
+                self.drag = Some(Drag::Tool);
+            },
             Tool::Eraser => {
                 self.erase_at(page, p, cx);
                 self.drag = Some(Drag::Erase);
             }
-            Tool::Select | Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly => {
+            Tool::Select | Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly | Tool::Redact => {
                 if self.tool == Tool::Select {
                     if self.pick(page, p, cx) {
                         self.drag = Some(Drag::Tool);
@@ -412,6 +434,7 @@ impl Main {
             .child(format!("of {}", t.layout.pages()))
             .child(b("next", "chevron_right_12", Cmd::Next))
             .child(div().flex_1().text_color(c.muted).px_3().truncate().children(t.busy.map(|b| format!("{b}…"))))
+            .children(self.signed_chip(c, cx))
             .child(b("out", "subtract_12", Cmd::ZoomOut))
             .child(div().id("percent").w(px(46.)).text_center().cursor_pointer().child(format!("{:.0}%", t.zoom * 75.0)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(Cmd::ActualSize)), cx)))
             .child(b("in", "add_16", Cmd::ZoomIn))

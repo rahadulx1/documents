@@ -15,6 +15,11 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/ops/src/edit/page_shapes.rs` (new) and `Op::ChangeShape`: picking and changing drawn shapes.
 - `crates/ops/src/edit/text/block.rs`: a justified paragraph's last line isn't stretched when it becomes short, and drawings (pen lines, shapes, stamps) taller than two and a half lines don't move with a word under them. Moving text takes the highlights, underlines and links on it along.
 - `crates/core/tests/it/limits.rs`: four times the time allowed on build machines.
+- `crates/sign/src/local.rs`: a certificate made here can be locked with a password.
+- `crates/ops/src/inspect/forms.rs`: `signed`, a quick look for signatures.
+
+- `crates/ops/src/edit/redact_paths.rs`: cutting a drawing no longer multiplies its pieces with every marked box, and a faulty path without a start no longer stops the redaction.
+- `crates/ops/src/pdf/durable.rs`, `crates/ops/Cargo.toml`: on Windows a save replaces the file in one rename instead of `ReplaceFileW`, which could be cut short with no file left.
 
 Lines we change carry a comment starting `AxPDF:`.
 

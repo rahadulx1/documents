@@ -174,6 +174,12 @@ impl Inspector {
         (f.fields.len(), af.contains_key(b"XFA"), sigs)
     }
 
+    /// AxPDF: whether the document says it carries signatures, without reading its fields.
+    pub fn signed(&self) -> bool {
+        let Some(c) = self.catalog() else { return false };
+        c.contains_key(b"Perms") || c.get::<Dict<'_>>(b"AcroForm").is_some_and(|f| f.get::<i32>(b"SigFlags").unwrap_or(0) & 1 != 0)
+    }
+
     /// Every terminal field of the form, in document order.
     pub fn form(&self) -> Form {
         let empty = Form { fields: vec![], xfa: false, need_appearances: false, signatures_exist: false };

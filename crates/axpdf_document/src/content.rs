@@ -5,6 +5,7 @@ use crate::Session;
 use reader_core::{CancelToken, Error, ErrorKind, Result};
 use reader_export::replace::{self, Match};
 use reader_export::{Pass, text_blocks};
+use reader_ops::edit::forms::FormField;
 use reader_ops::edit::fonts::{self, FontSpec, StandardFont, TextBox};
 use reader_ops::edit::links::{self, LinkSpec, LinkView};
 use reader_ops::edit::page_images::{self, PageImage};
@@ -50,6 +51,16 @@ pub struct Parts {
     pub images: Vec<PageImage>,
     pub links: Vec<LinkView>,
     pub shapes: Vec<PageShape>,
+    pub fields: Vec<FieldPart>,
+}
+
+/// A form field's box on a page.
+#[derive(Clone)]
+pub struct FieldPart {
+    pub field: FormField,
+    /// Which of its boxes.
+    pub widget: usize,
+    pub rect: [f64; 4],
 }
 
 /// What to change about a piece of text; what is `None` stays.
@@ -127,6 +138,11 @@ fn center(r: &[f64; 4]) -> [f64; 2] {
     [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0]
 }
 
+fn field_parts(d: &reader_ops::edit::EditDoc, page: usize) -> Vec<FieldPart> {
+    let all = reader_ops::edit::forms::fields(d);
+    all.iter().flat_map(|f| f.widgets.iter().enumerate().filter(|(_, w)| w.page == Some(page)).map(|(i, w)| FieldPart { field: f.clone(), widget: i, rect: w.rect })).collect()
+}
+
 impl Session {
     /// Page `page`'s parts. `manual`: paragraphs split or joined by hand.
     pub fn parts(&mut self, page: usize, manual: &[Manual]) -> Result<Parts> {
@@ -144,6 +160,7 @@ impl Session {
             images: page_images::list(d, page).unwrap_or_default(),
             links: links::list(d, page).unwrap_or_default(),
             shapes: page_shapes::list(d, page).unwrap_or_default(),
+            fields: field_parts(d, page),
             ..Default::default()
         };
         let look = |k: &text::Run| {

@@ -84,7 +84,7 @@ impl Draft {
         let (Some(a), Some(b)) = (self.points.first(), self.points.last()) else { return };
         let mut path = PathBuilder::stroke(width);
         match self.tool {
-            Tool::Rect | Tool::TextBox | Tool::Crop | Tool::CropPicture | Tool::Link => {
+            Tool::Rect | Tool::TextBox | Tool::Crop | Tool::CropPicture | Tool::Link | Tool::Redact | Tool::SignBox | Tool::NewField(_) => {
                 let r = corners(*a, *b);
                 let r = Bounds::from_corners(at(&[r[0], r[1]]), at(&[r[2], r[3]]));
                 return window.paint_quad(outline(r, color, BorderStyle::Solid).border_widths(if self.tool == Tool::Rect { width } else { px(1.) }));
@@ -297,6 +297,22 @@ impl Main {
                 }
                 return;
             }
+            if let Tool::NewField(k) = d.tool {
+                let mut r = corners(d.points[0], *d.points.last().expect("one at least"));
+                // A click makes one of a usual size.
+                if r[2] - r[0] < 6.0 || r[3] - r[1] < 6.0 {
+                    let [w, h] = match k { crate::forms::NewField::Check => [14.0, 14.0], crate::forms::NewField::Radio => [14.0, 54.0], crate::forms::NewField::List => [150.0, 60.0], crate::forms::NewField::Signature => [180.0, 50.0], _ => [150.0, 20.0] };
+                    r = [r[0], r[1], r[0] + w, r[1] + h];
+                }
+                return self.ask_field(Some((k, d.page, r)), window, cx);
+            }
+            if matches!(d.tool, Tool::Redact | Tool::SignBox) {
+                let r = corners(d.points[0], *d.points.last().expect("one at least"));
+                if r[2] - r[0] > 2.0 && r[3] - r[1] > 2.0 {
+                    if d.tool == Tool::Redact { self.mark_redaction(d.page, vec![r], cx) } else { self.sign_in_box(d.page, r, window, cx) }
+                }
+                return;
+            }
             if matches!(d.tool, Tool::CropPicture | Tool::Link) {
                 let r = corners(d.points[0], *d.points.last().expect("one at least"));
                 if r[2] - r[0] > 4.0 && r[3] - r[1] > 4.0 {
@@ -332,6 +348,16 @@ impl Main {
 
     /// Mark the text selected with the marking tool in use.
     pub fn use_on_selection(&mut self, cx: &mut Context<Self>) {
+        if self.tool == Tool::Redact {
+            let Some((sel, doc)) = self.tab_mut().and_then(|t| t.sel.take()).filter(|s| !s.is_empty()).zip(self.doc().cloned()) else { return };
+            let (a, b) = sel.range();
+            for page in a.page..=b.page {
+                let Ok(text) = doc.text_page(page) else { continue };
+                let Some(range) = sel.page_range(page, text.chars.len()) else { continue };
+                self.mark_redaction(page, text.range_rects(range).iter().map(|r| [r.x0, r.y0, r.x1, r.y1].map(f64::from)).collect(), cx);
+            }
+            return;
+        }
         let make = match self.tool {
             Tool::Highlight => Shape::Highlight,
             Tool::Underline => Shape::Underline,

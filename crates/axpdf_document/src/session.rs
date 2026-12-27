@@ -73,6 +73,9 @@ pub struct Session {
     /// Taken up again from `past`: the file on disk is a later writing of it, not what its
     /// changes were made on, so only a whole writing can follow.
     pub(crate) rewritten: bool,
+    /// Leave nothing of earlier versions in the file at the next save.
+    pub(crate) whole: bool,
+    pub(crate) redacted: crate::protect::Redacted,
 }
 
 fn stamp_of(path: &Path) -> Option<(u64, i128)> {
@@ -97,7 +100,7 @@ impl Session {
     fn new(doc: Document, path: Option<PathBuf>, password: Option<&str>) -> Session {
         let unsaved = path.is_none();
         let opened = path.as_deref().and_then(stamp_of).map_or(0, |s| s.1);
-        Session { groups: Default::default(), regroups: Default::default(), pass: None, past: None, rewritten: false,
+        Session { groups: Default::default(), regroups: Default::default(), pass: None, past: None, rewritten: false, whole: false, redacted: Default::default(),
             shown: doc.clone(),
             base: doc,
             edit: None,
@@ -130,6 +133,9 @@ impl Session {
         &self.shown
     }
 
+    pub(crate) fn password(&self) -> Option<&str> {
+        self.password.as_deref()
+    }
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
@@ -149,8 +155,8 @@ impl Session {
 
     pub fn is_modified(&self) -> bool {
         match &self.edit {
-            Some(e) => e.state_mark() != self.saved_mark,
-            None => self.saved_mark == u64::MAX,
+            Some(e) => self.whole || e.state_mark() != self.saved_mark,
+            None => self.whole || self.saved_mark == u64::MAX,
         }
     }
 
@@ -199,6 +205,11 @@ impl Session {
         self.refresh()
     }
 
+    /// Show what `made` steps applied straight to the editor did, or take them back.
+    pub(crate) fn shown_or_undone(&mut self, made: usize) -> Result<()> {
+        if made > 0 { self.refresh_or_undo(made) } else { Ok(()) }
+    }
+
     fn refresh_or_undo(&mut self, steps: usize) -> Result<()> {
         if let Err(e) = self.refresh() {
             let ed = self.edit.as_mut().expect("applied to it");
@@ -213,7 +224,7 @@ impl Session {
     fn mark(&self) -> u64 {
         self.edit.as_ref().map_or(0, |e| e.state_mark())
     }
-    fn steps(&self) -> usize {
+    pub(crate) fn steps(&self) -> usize {
         self.edit.as_ref().map_or(0, |e| e.history().len())
     }
 
@@ -302,7 +313,9 @@ impl Session {
                 o.encrypt = Some(e);
             }
         }
-        if self.rewritten {
+        let private = self.redacted_pages()?;
+        let forget = self.whole || !private.is_empty();
+        if self.rewritten || forget {
             o.mode = reader_ops::edit::SaveMode::Rewrite;
         }
         if keep {
@@ -314,11 +327,15 @@ impl Session {
         // it, and undo keeps working.
         if rewrote || report.mode != "incremental" || !in_place {
             let doc = Document::open_with_password(&path, password.as_deref())?;
+            if !private.is_empty() {
+                Session::prove_redacted(&doc, &private)?;
+            }
             let revision = self.revision + 1;
             let now = Session::new(doc, Some(path.clone()), password.as_deref());
             let mut old = std::mem::replace(self, now);
             self.revision = revision;
-            if !rewrote {
+            // What was taken out for good isn't kept to go back to either.
+            if !rewrote && !forget {
                 old.saved_mark = old.mark();
                 old.saved_file = stamp_of(&path);
                 old.path = Some(path);
