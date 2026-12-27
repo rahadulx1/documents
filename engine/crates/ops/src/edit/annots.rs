@@ -2041,6 +2041,65 @@ fn color_of(d: &EditDoc, a: &Dict) -> Option<[f64; 3]> {
     color_key(d, a, b"C")
 }
 
+/// AxPDF: the one colour a text mark's appearance paints in and the opacity it paints with, where
+/// they can be told. A mark may say another colour than it shows (`/C`), or no opacity (`/CA`): set
+/// anew when its words move, it stays as it's seen.
+fn shown_paint(d: &EditDoc, a: &Dict) -> (Option<[f64; 3]>, Option<f64>) {
+    struct Seen {
+        colors: Vec<[f64; 3]>,
+        alphas: Vec<f64>,
+        plain: bool,
+    }
+    fn walk(d: &EditDoc, s: &StreamObj, start: ([f64; 3], [f64; 3], f64), depth: usize, seen: &mut Seen) {
+        let Some(bytes) = d.stream_decoded(s).filter(|b| b.len() <= 1 << 16) else {
+            seen.plain = false;
+            return;
+        };
+        let res = d.dget(&s.dict, b"Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
+        let named = |kind: &[u8], name: Option<&Obj>| -> Option<Obj> {
+            let of = d.dget(&res, kind)?.as_dict().cloned()?;
+            d.dget(&of, name?.as_name()?)
+        };
+        let (mut now, mut stack) = (start, Vec::new());
+        for op in super::content::parse(&bytes) {
+            let v: Vec<f64> = op.operands.iter().filter_map(|x| x.as_f64()).collect();
+            let rgb = match v.as_slice() {
+                [g] => Some([*g; 3]),
+                [r, g, b] => Some([*r, *g, *b]),
+                [c, m, y, k] => Some([(1.0 - c) * (1.0 - k), (1.0 - m) * (1.0 - k), (1.0 - y) * (1.0 - k)]),
+                _ => None,
+            };
+            match op.operator.as_str() {
+                "q" => stack.push(now),
+                "Q" => now = stack.pop().unwrap_or(now),
+                "g" | "rg" | "k" => now.0 = rgb.unwrap_or(now.0),
+                "G" | "RG" | "K" => now.1 = rgb.unwrap_or(now.1),
+                "gs" => {
+                    let gs = named(b"ExtGState", op.operands.first()).and_then(|g| g.as_dict().cloned()).unwrap_or_default();
+                    now.2 = d.dget(&gs, b"ca").or_else(|| d.dget(&gs, b"CA")).and_then(|x| x.as_f64()).unwrap_or(now.2);
+                }
+                "f" | "F" | "f*" => (seen.colors.push(now.0), seen.alphas.push(now.2)).0,
+                "S" | "s" => (seen.colors.push(now.1), seen.alphas.push(now.2)).0,
+                "Do" => match named(b"XObject", op.operands.first()) {
+                    Some(Obj::Stream(f)) if depth < 3 && f.dict.name(b"Subtype") == Some(b"Form") => walk(d, &f, now, depth + 1, seen),
+                    _ => seen.plain = false,
+                },
+                "cs" | "CS" | "sc" | "SC" | "scn" | "SCN" | "sh" | "BI" | "B" | "B*" | "b" | "b*" | "Tj" | "TJ" => seen.plain = false,
+                _ => {}
+            }
+        }
+    }
+    let Some(Obj::Stream(s)) = d.dget(a, b"AP").and_then(|ap| ap.as_dict().and_then(|ap| d.dget(ap, b"N"))) else { return (None, None) };
+    let mut seen = Seen { colors: Vec::new(), alphas: Vec::new(), plain: true };
+    walk(d, &s, ([0.0; 3], [0.0; 3], 1.0), 0, &mut seen);
+    if !seen.plain {
+        return (None, None);
+    }
+    let color = seen.colors.first().copied().filter(|c| c.iter().all(|v| (0.0..=1.0).contains(v)) && seen.colors.iter().all(|x| x == c));
+    let alpha = seen.alphas.first().copied().filter(|a| (0.0..=1.0).contains(a) && seen.alphas.iter().all(|x| x == a));
+    (color, alpha)
+}
+
 /// A text box's frame colour: ours (the standard ones have no `/C` of their own for a frame,
 /// whose `/C` is the background).
 const BORDER_COLOR: &[u8] = b"ReaderBorderColor";
@@ -2188,14 +2247,15 @@ fn markup_of(d: &EditDoc, g: &PageGeom, a: &Dict) -> Option<Markup> {
         return None;
     }
     let text_mark = matches!(shape, Shape::Highlight(_) | Shape::Underline(_) | Shape::StrikeOut(_) | Shape::Squiggly(_));
-    let opacity = d.dget(a, b"CA").and_then(|o| o.as_f64()).unwrap_or(1.0);
+    let shown = if text_mark { shown_paint(d, a) } else { (None, None) };
+    let opacity = d.dget(a, b"CA").and_then(|o| o.as_f64()).or(shown.1).unwrap_or(1.0);
     let contents = match d.dget(a, b"Contents") {
         Some(Obj::Str(s)) => Some(decode_text(&s)).filter(|s| !s.is_empty()),
         _ => None,
     };
     let default = if text_mark { [1.0, 0.85, 0.0] } else { [0.0; 3] };
     // A text box's colour is its text's (`/DA`'s `rg`); `/C` would be its background.
-    let color = if matches!(shape, Shape::FreeText { .. }) { da_color(d, a) } else { color_of(d, a) };
+    let color = if matches!(shape, Shape::FreeText { .. }) { da_color(d, a) } else { shown.0.or_else(|| color_of(d, a)) };
     let fill_color = match &shape {
         Shape::FreeText { fill_color, .. } => *fill_color,
         _ => color_key(d, a, b"IC"),

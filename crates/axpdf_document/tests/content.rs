@@ -374,3 +374,21 @@ fn an_item_of_a_list_is_set_over_its_lines_again() {
         assert_eq!(words(&s).matches("packed").count(), 1);
     }
 }
+
+/// A highlight may say one colour and be drawn in another: when its words move, it stays as seen.
+#[test]
+fn a_highlight_keeps_the_colour_it_shows() {
+    for (drawn, name) in [("1 1 0 rg 0 0 60 14 re f", "plain"), ("1 1 1 rg 0 G q 0 0 1 0 k 0 0 60 14 re f Q", "saved")] {
+        let text = "BT /F 12 Tf 72 700 Td (Some words with one of them marked in a colour) Tj ET";
+        let pdf = format!(
+            "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R/Annots[6 0 R]>>endobj\n4 0 obj<</Length {}>>stream\n{text}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>endobj\n6 0 obj<</Type/Annot/Subtype/Highlight/F 4/C[1 0 0]/Rect[72 697 132 711]/QuadPoints[72 711 132 711 72 697 132 697]/AP<</N 7 0 R>>>>endobj\n7 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 60 14]/Resources<</ExtGState<</G<</ca 0.5/BM/Multiply>>>>>>/Length {}>>stream\n/G gs {drawn}\nendstream endobj\ntrailer<</Root 1 0 R/Size 8>>\n",
+            text.len(),
+            drawn.len() + 6
+        );
+        let mut s = Session::from_bytes(pdf.into_bytes()).unwrap();
+        let p = s.parts(0, &[]).unwrap().text.remove(0);
+        s.set_words(0, &p, &p.text.replace("Some words", "Something in words")).unwrap();
+        let m = annots::list(s.editor().unwrap(), 0).unwrap().remove(0).markup.unwrap();
+        assert_eq!((m.color, m.opacity), ([1.0, 1.0, 0.0], 0.5), "{name}");
+    }
+}

@@ -29,6 +29,7 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/ops/src/edit/forms.rs`: a button's caption is centred, and smaller when it would be cut off.
 - `crates/ops/src/edit/text.rs`, `crates/ops/src/edit/text/block.rs`: an item of a list is a paragraph though its mark stands apart from its words (`list_mark`), and set anew it keeps that distance.
 - `crates/ops/src/edit/redact.rs`, `crates/ops/src/edit/text.rs`: letters' widths a font leaves out are taken from the renderer (`drawn_widths`), not guessed.
+- `crates/ops/src/edit/annots.rs`: a highlight, underline or strike-through is read in the colour and opacity it's drawn with (`shown_paint`).
 - `crates/ops/src/edit/stamp.rs`: letters outside ASCII have their fonts' own widths. `add_content` closes what a page's own content leaves open, and drops its `Q`s that close nothing.
 - `crates/ops/src/edit/form_author.rs`: an appearance without its type is given it; `flatten` draws the values no program has drawn yet, and leaves hidden fields unseen.
 - `crates/ops/src/edit/journal.rs`: `keep`, which keeps an encrypted document's unsaved changes sealed on the desktop as well.

@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## [0.5.3] - 2026-12-28
 
 - The view can be turned without changing the document: *Turn the view* on the View tab, or Ctrl+Shift+L and Ctrl+Shift+R (⌘⇧L and ⌘⇧R).
 - *Snapshot* on the Home tab copies any part of a page as a picture, at 200 dots to the inch.
@@ -8,6 +8,7 @@
 - A page whose size is damaged was shown but printed blank.
 - *Join* says so when there is no paragraph above to join to.
 - Each item of a list is a paragraph of its own: it's set over its lines again as you type, and the items below move down with their bullets or numbers.
+- A highlight that says one colour and shows another changed to the first when the words under it were edited.
 - A word after quotes, dashes or bullets in some documents couldn't be redacted (AxPDF said so and changed nothing).
 
 ## [0.5.2] - 2026-12-28
