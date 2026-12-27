@@ -248,8 +248,10 @@ pub struct PageGeom {
 
 impl PageGeom {
     pub fn of(doc: &EditDoc, page: Ref) -> PageGeom {
-        let media = doc.inherited(page, b"MediaBox").and_then(|o| rect_of(doc, &o)).unwrap_or([0.0, 0.0, 612.0, 792.0]);
-        let crop = doc.inherited(page, b"CropBox").and_then(|o| rect_of(doc, &o)).unwrap_or(media);
+        // AxPDF: a box without a size counts as none, as it does where pages are drawn.
+        let sized = |r: &[f64; 4]| r[2] - r[0] > 1e-3 && r[3] - r[1] > 1e-3;
+        let media = doc.inherited(page, b"MediaBox").and_then(|o| rect_of(doc, &o)).filter(sized).unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        let crop = doc.inherited(page, b"CropBox").and_then(|o| rect_of(doc, &o)).filter(sized).unwrap_or(media);
         let rotate = doc.inherited(page, b"Rotate").and_then(|o| doc.resolve(&o).as_f64()).unwrap_or(0.0) as i32;
         PageGeom { media, crop, rotate: rotate.rem_euclid(360) / 90 * 90 }
     }

@@ -30,6 +30,7 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/ops/src/edit/stamp.rs`: `add_content` closes what a page's own content leaves open, and drops its `Q`s that close nothing.
 - `crates/ops/src/edit/form_author.rs`: an appearance without its type is given it; `flatten` draws the values no program has drawn yet, and leaves hidden fields unseen.
 - `crates/ops/src/edit/journal.rs`: `keep`, which keeps an encrypted document's unsaved changes sealed on the desktop as well.
+- `crates/ops/src/edit/mod.rs`, `crates/ops/src/print/mod.rs`: a page box without a size counts as none, as it does on screen; such a page printed blank.
 - `crates/core/src/ocr.rs`: cancelling recognition doesn't wait for the system's recogniser.
 
 Lines we change carry a comment starting `AxPDF:`.

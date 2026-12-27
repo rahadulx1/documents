@@ -215,3 +215,22 @@ fn comments_move_between_copies_even_when_one_is_turned() {
     assert!(s.comments_in("<xfdf><annots><text page='9' rect='1,1,2,2'/></annots></xfdf>").unwrap() == (0, 1));
     assert!(s.comments_in("not xml").is_err());
 }
+
+/// A page whose size is damaged is shown as Letter. It is printed and stamped so too.
+#[test]
+fn a_page_without_a_size_prints_as_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, out) = (dir.path().join("a.pdf"), dir.path().join("out.pdf"));
+    std::fs::write(&path, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 0 0]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length 41>>stream\nBT /F 24 Tf 72 700 Td (Shown) Tj ET      \nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R/Size 6>>\n").unwrap();
+    use axpdf_document::ops::print::{PrintOptions, print_document};
+    for ours in [false, true] {
+        let mut s = Session::open(&path, None).ok().unwrap();
+        assert!(s.document().text_page(0).unwrap().chars.iter().map(|c| c.c).collect::<String>().contains("Shown"));
+        let o = PrintOptions { pages: vec![0], drawn_by_us: ours, ..PrintOptions::all(1) };
+        print_document(s.editor().unwrap(), &o, &out).unwrap();
+        let printed = Session::open(&out, None).ok().unwrap();
+        let page = printed.document().render_complete(&axpdf_document::core::RenderRequest::page(0, 1.0), &Default::default()).unwrap();
+        assert_eq!((page.width, page.height), (612, 792));
+        assert!(page.data.as_chunks::<4>().0.iter().any(|p| p[0] < 60), "blank, drawn by us: {ours}");
+    }
+}

@@ -191,6 +191,10 @@ pub fn needs_rewrite(d: &EditDoc) -> Option<&'static str> {
         if g.rotate != 0 {
             return Some("rotated pages");
         }
+        // AxPDF: a printer would take a damaged page size as it stands, and print nothing.
+        if d.inherited(p, b"MediaBox").and_then(|m| crate::edit::rect_of(d, &m)) != Some(g.media) {
+            return Some("damaged page size");
+        }
         if g.visible() != g.media {
             return Some("cropped pages");
         }
