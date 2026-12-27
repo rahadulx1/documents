@@ -1,4 +1,4 @@
-# Testing AxPDF on Windows
+# Testing Documents on Windows
 
 A check by hand of a release on a real Windows PC. The automated tests run on
 Windows for every release; what they can't judge is how the app looks and feels.
@@ -6,10 +6,10 @@ You need 64-bit Windows 10 or 11. Work on copies of your documents.
 
 ## 1. Download and check
 
-Take `axpdf-…-setup.exe` and `SHA256SUMS` from the Releases page. In PowerShell,
+Take `documents-…-setup.exe` and `SHA256SUMS` from the Releases page. In PowerShell,
 in the download folder:
 
-    Get-FileHash .\axpdf-*-setup.exe -Algorithm SHA256
+    Get-FileHash .\documents-*-setup.exe -Algorithm SHA256
     Get-Content .\SHA256SUMS
 
 Both must show the same code for the setup file.
@@ -19,8 +19,8 @@ Both must show the same code for the setup file.
 | Do | Expect |
 |---|---|
 | Run the setup file | "Windows protected your PC": choose *More info*, then *Run anyway* |
-| Start AxPDF | Sharp text and icons, also on a screen with another scaling |
-| Double-click a PDF, if you made AxPDF the app for them | It opens in the window that is already there |
+| Start Documents | Sharp text and icons, also on a screen with another scaling |
+| Double-click a PDF, if you made Documents the app for them | It opens in the window that is already there |
 
 ## 3. Try
 

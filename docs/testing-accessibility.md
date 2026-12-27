@@ -11,7 +11,7 @@ real, copy the `gpui-pre` folder of the version in `Cargo.lock` from `~/.cargo/r
 `/tmp/gpui`, make `sync_active_flag` in its `src/window/a11y.rs` set `self.active_this_frame = true`,
 and run:
 
-    AXPDF_TREES=/tmp cargo test -p axpdf --target-dir target/forced \
+    DOCUMENTS_TREES=/tmp cargo test -p documents --target-dir target/forced \
       --config 'patch.crates-io.gpui-pre.path="/tmp/gpui"' screen_reader
 
 It writes what is told for the page, each ribbon tab, a search and a dialog to `/tmp/*.json`. Undo the

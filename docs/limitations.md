@@ -1,4 +1,4 @@
-# What AxPDF can't do yet
+# What Documents can't do yet
 
 Everything known that is missing or works differently than you might expect.
 
@@ -9,7 +9,7 @@ Everything known that is missing or works differently than you might expect.
 - Text that grows makes room among other text, but a drawn frame around it doesn't grow.
 - Short lines under one another without bullets or numbers may be taken for one paragraph. Split them with *Split*. An item of one line stays on one line however much you type; press Enter where it should break.
 - Only shapes can be brought forward or back. Shapes inside a repeated part of the page can't be changed.
-- Some text can't be changed safely, for instance where fonts are damaged. AxPDF then says so and leaves the page alone.
+- Some text can't be changed safely, for instance where fonts are damaged. Documents then says so and leaves the page alone.
 - Text is edited in languages written with Latin letters. Others are shown, searched and copied.
 - Links to other files can't be made.
 
@@ -31,7 +31,7 @@ Everything known that is missing or works differently than you might expect.
 - The same word elsewhere on the pages stays until you mark it there too: *Find and mark* marks them all.
 - Files attached to a document aren't searched when redacting. You are told they are there.
 - Hidden layers are listed but can't be removed.
-- A document whose attachments alone are locked with a password can be redacted, but then not saved. AxPDF says so and leaves the file as it was.
+- A document whose attachments alone are locked with a password can be redacted, but then not saved. Documents says so and leaves the file as it was.
 - A signed document can't be saved over with changes its signature doesn't allow. Save a copy instead. The copy is without the signature, which holds only for the original.
 - When a document opened without its permissions password has to be written new, that password is lost.
 - A certificate you made yourself is shown as not confirmed, because nobody else vouches for it.

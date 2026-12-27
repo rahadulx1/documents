@@ -1,6 +1,6 @@
 name: Release
 
-# A tag vX.Y.Z tests and builds AxPDF for macOS and Windows and publishes a
+# A tag vX.Y.Z tests and builds Documents for macOS and Windows and publishes a
 # GitHub release with the installers, their checksums and that version's
 # section of CHANGELOG.md. Run by hand, it builds the same files and keeps
 # them as artefacts without publishing.
@@ -25,7 +25,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/axpdf/Cargo.toml | head -1)
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/documents/Cargo.toml | head -1)
           [ "$TAG" = "v$version" ] || { echo "tag $TAG, but Cargo.toml has $version" >&2; exit 1; }
           tools/release/notes.sh "$version" > /dev/null
 
@@ -55,8 +55,8 @@ jobs:
         with:
           name: macos
           path: |
-            target/dist/bundle/axpdf-*.dmg
-            target/dist/bundle/axpdf-*.zip
+            target/dist/bundle/documents-*.dmg
+            target/dist/bundle/documents-*.zip
           if-no-files-found: error
 
   windows:
@@ -77,14 +77,14 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem target/installers/*-setup.exe
-          Start-Process $setup -ArgumentList '/VERYSILENT','/CURRENTUSER','/DIR=C:\axpdf-test' -Wait
-          if (-not (Test-Path C:\axpdf-test\axpdf.exe)) { throw 'axpdf.exe was not installed' }
-          (Get-Item C:\axpdf-test\axpdf.exe).VersionInfo | Format-List ProductName, ProductVersion
+          Start-Process $setup -ArgumentList '/VERYSILENT','/CURRENTUSER','/DIR=C:\documents-test' -Wait
+          if (-not (Test-Path C:\documents-test\documents.exe)) { throw 'documents.exe was not installed' }
+          (Get-Item C:\documents-test\documents.exe).VersionInfo | Format-List ProductName, ProductVersion
       # It opens a document on Windows, stays open, and searches and
       # edits. The pictures are for a person to look at.
       - name: Try the app
         shell: pwsh
-        run: tools/release/try-windows.ps1 -Sample docs/sample.pdf -Exe C:\axpdf-test\axpdf.exe -Out target\pictures
+        run: tools/release/try-windows.ps1 -Sample docs/sample.pdf -Exe C:\documents-test\documents.exe -Out target\pictures
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -94,8 +94,8 @@ jobs:
         with:
           name: windows
           path: |
-            target/installers/axpdf-*-setup.exe
-            target/installers/axpdf-*.zip
+            target/installers/documents-*-setup.exe
+            target/installers/documents-*.zip
           if-no-files-found: error
 
   publish:
@@ -117,6 +117,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          (cd dist && sha256sum axpdf-* > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum documents-* > SHA256SUMS && cat SHA256SUMS)
           tools/release/notes.sh "$TAG" > notes.md
-          gh release create "$TAG" --verify-tag --title "AxPDF ${TAG#v}" --prerelease --notes-file notes.md dist/*
+          gh release create "$TAG" --verify-tag --title "Documents ${TAG#v}" --prerelease --notes-file notes.md dist/*

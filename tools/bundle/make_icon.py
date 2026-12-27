@@ -1,7 +1,7 @@
 # /// script
 # dependencies = ["pillow"]
 # ///
-"""Draws AxPDF's icon into assets/icon: a rounded square holding a page with a folded corner,
+"""Draws Documents's icon into assets/icon: a rounded square holding a page with a folded corner,
 lines of text and one of them highlighted. Run with `uv run tools/bundle/make_icon.py`."""
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -27,5 +27,5 @@ d.rounded_rectangle(p(344, 486, 680, 558), 14 * K, fill=(255, 205, 70, 255))
 for y, right in ((410, 540), (508, 664), (606, 680), (704, 600)):
     d.rounded_rectangle(p(360, y, right, y + 28), 14 * K, fill=(16, 92, 124, 255))
 img = img.resize((1024, 1024), Image.LANCZOS)
-img.save("assets/icon/axpdf-1024.png")
-img.crop((90, 90, 934, 934)).save("assets/icon/axpdf.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)])
+img.save("assets/icon/documents-1024.png")
+img.crop((90, 90, 934, 934)).save("assets/icon/documents.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)])

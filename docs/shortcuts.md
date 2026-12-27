@@ -1,7 +1,7 @@
 # Keyboard shortcuts
 
 The same on both systems, with ⌘ on a Mac where Windows has Ctrl. F1 shows this list in
-AxPDF. On most Mac keyboards the F keys need fn held down too.
+Documents. On most Mac keyboards the F keys need fn held down too.
 
 | | Windows | Mac |
 |---|---|---|

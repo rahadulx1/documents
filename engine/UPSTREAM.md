@@ -25,7 +25,7 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/export/src/docx.rs`: a running head without a height no longer keeps the export going for ever.
 - `vendor/hayro-interpret/src/context.rs`, `vendor/hayro-interpret/src/x_object/form.rs`: a form being drawn isn't drawn again inside itself, and deeply nested ones are counted (not in `hayro-interpret.patch`). `crates/core/src/hayro/render/mod.rs`: clips count as work.
 - `crates/core/src/hayro/system_fonts.rs`: where any font of the system will do, they're tried by name, so a document looks the same each time (`all_by_name`).
-- `vendor/hayro-syntax/src/filter/ccitt.rs`: a fax picture said to be more than a million dots wide takes the picture's own width, or is made much smaller (not in `hayro-syntax.patch`).
+- `vendor/hayro-syntax/src/filter/ccitt.rs`: a fax picture said to be more than a million dots wide takes the picture's own width, or isn't shown when that is as wide (not in `hayro-syntax.patch`).
 - `vendor/hayro-font/src/program/mod.rs`: a damaged font whose GSUB names too much to go through is drawn unhinted (not in `hayro-font.patch`).
 - `vendor/hayro-jbig2/src/decode/symbol.rs`: the symbols of one dictionary have a largest size together, so damaged ones don't fill the memory (not in `hayro-jbig2.patch`).
 - `crates/ops/src/edit/redact_sweep.rs` (new), `crates/ops/src/edit/redact.rs`: after the usual places, a redaction goes through everything the document reaches for the same words; metadata in two-byte text is read too, and a comment whose words went loses a look that shows them.

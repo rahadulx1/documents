@@ -1,24 +1,27 @@
 # Changes
 
-## [0.5.4] - 2026-12-28
+## [0.5.5] - 2026-12-28
+
+- The app is called **Documents** now; it was AxPDF. Settings and unsaved changes come along, and on Windows it takes the place of the earlier one. On a Mac, delete the old AxPDF from Applications.
 
 Found by redacting a word in each of the first pages of more than a thousand real documents, and by hours of opening damaged ones.
 
 - Redacting a word took out its whole line in documents whose fonts have character tables of their own or give no widths. Now only the word goes.
-- Text set downwards, text in a font set through a graphics state, and text with slips in how its gaps are written couldn't be redacted (AxPDF said so and changed nothing).
-- A drawing that draws itself, in a damaged document, kept AxPDF busy for ever; a fax picture with a damaged width took 3 GB. Both show at once now.
-- Text whose font isn't in the document could show in another font each time AxPDF started. Now it's the same one every time.
+- Text set downwards, text in a font set through a graphics state, and text with slips in how its gaps are written couldn't be redacted (Documents said so and changed nothing).
+- A drawing that draws itself, in a damaged document, kept Documents busy for ever; a fax picture with a damaged width took 3 GB. Both show at once now.
+- Text whose font isn't in the document could show in another font each time Documents started. Now it's the same one every time.
+- A page the system's text recognition refuses, as it can when the computer is very busy, is tried once more.
 
 ## [0.5.3] - 2026-12-28
 
 - The view can be turned without changing the document: *Turn the view* on the View tab, or Ctrl+Shift+L and Ctrl+Shift+R (⌘⇧L and ⌘⇧R).
 - *Snapshot* on the Home tab copies any part of a page as a picture, at 200 dots to the inch.
-- Closing a document gives its memory back to the system. On a Mac it stayed with AxPDF until the system ran short.
+- Closing a document gives its memory back to the system. On a Mac it stayed with Documents until the system ran short.
 - A page whose size is damaged was shown but printed blank.
 - *Join* says so when there is no paragraph above to join to.
 - Each item of a list is a paragraph of its own: it's set over its lines again as you type, and the items below move down with their bullets or numbers.
 - A highlight that says one colour and shows another changed to the first when the words under it were edited.
-- A word after quotes, dashes or bullets in some documents couldn't be redacted (AxPDF said so and changed nothing).
+- A word after quotes, dashes or bullets in some documents couldn't be redacted (Documents said so and changed nothing).
 
 ## [0.5.2] - 2026-12-28
 
@@ -58,7 +61,7 @@ Found by comparing more than a thousand real documents before and after everythi
 - Checking spelling, and marking a selection for redaction in a very long document, no longer hold the window up.
 - Stopping text recognition works at once, also the first time, while macOS is still preparing it.
 - The window opens inside small screens. Its title and the page controls could be cut off.
-- Three kinds of damaged document no longer keep AxPDF busy for ever or fill the memory.
+- Three kinds of damaged document no longer keep Documents busy for ever or fill the memory.
 
 ### Installing
 
@@ -102,7 +105,7 @@ Forms, redaction, passwords and signatures. 0.3.0 was held back by a failed test
 
 ### Forms
 - Fill in text, tick boxes, radio buttons, drop-downs and lists on the page, with the mouse or with Tab, Space and the arrows.
-- Make forms: add, move, resize, copy, line up, name and delete fields, set their tab order, or have AxPDF find the places to fill in on a page.
+- Make forms: add, move, resize, copy, line up, name and delete fields, set their tab order, or have Documents find the places to fill in on a page.
 - Read data from and write it to XFDF and CSV; clear a form; flatten it into the page.
 - Sums and checks that a form makes with the usual built-in functions work.
 
@@ -153,7 +156,7 @@ Editing what is on the page. 0.2.0's Windows installer failed to build, so 0.2.0
 - Text that grows makes room among other text, but a drawn frame around it doesn't grow.
 - Only shapes can be brought forward or back. Shapes inside a repeated part of the page can't be changed.
 - Links to other files can't be made.
-- Some text can't be changed safely, for instance where fonts are damaged. AxPDF then says so and leaves the page alone.
+- Some text can't be changed safely, for instance where fonts are damaged. Documents then says so and leaves the page alone.
 - Once you undo back past a save that changed text, a crash before your next save loses what you changed since that save.
 
 ## [0.2.0] - 2026-12-27

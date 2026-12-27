@@ -1,4 +1,4 @@
-# AxPDF: implementation plan
+# Documents: implementation plan
 
 How [ARCHITECTURE.md](ARCHITECTURE.md) is built. The phases are kept as they were planned; this is where they stand.
 
@@ -6,7 +6,7 @@ How [ARCHITECTURE.md](ARCHITECTURE.md) is built. The phases are kept as they wer
 |---|---|
 | 0 to 6 | Done. 0.5.0 is the first published preview |
 | 7 | In progress. Done: speed of every command on the large files (Mac), keyboard and screen reader, every ribbon button, guides, installers |
-| | Still to do: 24 hours of damaged files, a comparison with Foxit, use on a real Windows PC |
+| | Still to do: Bangla editing, 24 hours of damaged files, a comparison with Foxit, use on a real Windows PC |
 
 **Done differently than planned:** pushes are tested on Windows only and releases on both systems, because a Mac at GitHub uses up a private repository's minutes ten times as fast; drawing was compared with Apple's engine and Poppler instead of PDFium; the three OCR engines weren't compared.
 
@@ -163,6 +163,7 @@ Saving comes before editing, because everything after depends on it.
 5. Check every ribbon button on both systems.
 6. `docs/limitations.md`, a shortcut list, and a Windows testing guide.
 7. Installers for Windows (`.exe` and `.zip`) and a universal Mac app (`.dmg` and `.zip`), with checksums.
+8. Bangla, on both systems: text typed in it reads back, is found, copied and edited again as typed; lines and paragraphs in it from Word, browsers and macOS are edited; redaction, replacing and comments work in it; it's recognised in scans where the system can.
 
 **1.0 ships only when** there is no known crash, no known loss of data and no known redaction or signature fault. Everything else known is listed in `docs/limitations.md`.
 
@@ -193,11 +194,11 @@ Work can start without the answers. The assumption is used until you say otherwi
 | # | Question | Assumption | What it changes |
 |---|---|---|---|
 | 1 | What are your largest or most difficult PDFs: scans, drawings, long books, forms? Can you put a few in one folder? | All four kinds | What gets tuned first |
-| 2 | Which languages must be **edited and recognised**, for example Bangla or Arabic? | English and other Latin scripts | Bangla or Arabic editing is a large extra task in Phase 4 |
+| 2 | Which languages must be **edited and recognised**, for example Bangla or Arabic? | **Answered: English and Bangla for editing; every language for reading** | Bangla editing is part of Phase 7, below |
 | 3 | Public and free like Axcel? | Yes, public from preview 0.1 | Licence and releases |
 | 4 | Is there a feature you can't work without that is listed for 1.1 or later? | No | Order of phases |
-| 5 | Is "AxPDF" fine as a name? | Working name only | Must be settled before 0.1; I have not checked whether it is taken |
-| 6 | Do you have, or want, paid signing certificates from Apple and Microsoft-trusted sellers? | No | Without them, both systems warn people the first time they open the app |
+| 5 | Is "Documents" fine as a name? | **Answered: Documents** (was AxPDF) | Several other apps have this name too |
+| 6 | Do you have, or want, paid signing certificates from Apple and Microsoft-trusted sellers? | **Answered: none yet** | Without them, both systems warn people the first time they open the app |
 
 ## First steps once you say go
 

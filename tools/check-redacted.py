@@ -1,5 +1,5 @@
 """Looks for text left under the marks of redacted files, with poppler's pdftotext: a reader that
-shares nothing with AxPDF. The folder is the one `AXPDF_KEEP` names for the `real_redact` test.
+shares nothing with Documents. The folder is the one `DOCUMENTS_KEEP` names for the `real_redact` test.
 
     python3 -I tools/check-redacted.py <folder>
 """

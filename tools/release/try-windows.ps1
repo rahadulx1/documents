@@ -1,5 +1,5 @@
-# Opens a document in an installed AxPDF, works in it with the
-# keyboard and keeps a picture of each step. Fails when AxPDF closes or does
+# Opens a document in an installed Documents, works in it with the
+# keyboard and keeps a picture of each step. Fails when Documents closes or does
 # not open a window. For a runner or a spare desktop: it takes the keyboard
 # while it runs, and stops when another program's window comes in front.
 param(
@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -Namespace AxPDF -Name Window -MemberDefinition @'
+Add-Type -Namespace Documents -Name Window -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 '@
@@ -17,20 +17,20 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 
 # Settings of its own, dark, so nobody's are read or changed.
-$config = Join-Path ([IO.Path]::GetTempPath()) "axpdf-try-$PID"
+$config = Join-Path ([IO.Path]::GetTempPath()) "documents-try-$PID"
 New-Item -ItemType Directory -Force $config | Out-Null
-$env:AXPDF_SETTINGS = Join-Path $config 'settings.json'
-'{"mode":"Dark"}' | Set-Content -Encoding ascii $env:AXPDF_SETTINGS
+$env:DOCUMENTS_SETTINGS = Join-Path $config 'settings.json'
+'{"mode":"Dark"}' | Set-Content -Encoding ascii $env:DOCUMENTS_SETTINGS
 
 $file = Join-Path $config 'sample.pdf'
 Copy-Item $Sample $file
 
 $app = Start-Process $Exe -ArgumentList "`"$file`"" -PassThru
 
-# Whether the window that would get the keys is AxPDF's.
+# Whether the window that would get the keys is Documents's.
 function Test-InFront {
     [uint32] $process = 0
-    [AxPDF.Window]::GetWindowThreadProcessId([AxPDF.Window]::GetForegroundWindow(), [ref] $process) | Out-Null
+    [Documents.Window]::GetWindowThreadProcessId([Documents.Window]::GetForegroundWindow(), [ref] $process) | Out-Null
     $process -eq $app.Id
 }
 
@@ -38,7 +38,7 @@ function Send-Keys([string] $name, [string] $keys) {
     if (-not (Test-InFront)) {
         (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
         Start-Sleep -Milliseconds 500
-        if (-not (Test-InFront)) { throw "Another window is in front of AxPDF at '$name'" }
+        if (-not (Test-InFront)) { throw "Another window is in front of Documents at '$name'" }
     }
     [Windows.Forms.SendKeys]::SendWait($keys)
 }
@@ -47,7 +47,7 @@ function Step([string] $name, [string] $keys, [int] $wait = 1500) {
     if ($keys) { Send-Keys $name $keys }
     Start-Sleep -Milliseconds $wait
     $app.Refresh()
-    if ($app.HasExited) { throw "AxPDF closed at '$name' with code $($app.ExitCode)" }
+    if ($app.HasExited) { throw "Documents closed at '$name' with code $($app.ExitCode)" }
     $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $picture = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
     $graphics = [Drawing.Graphics]::FromImage($picture)
@@ -60,7 +60,7 @@ function Step([string] $name, [string] $keys, [int] $wait = 1500) {
 
 try {
     Step '1-opened' '' 10000
-    if ($app.MainWindowHandle -eq 0) { throw 'AxPDF opened no window' }
+    if ($app.MainWindowHandle -eq 0) { throw 'Documents opened no window' }
     (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null
     Step '2-next-page' '{END}'
     Step '3-find' '^f'

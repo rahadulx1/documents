@@ -1,7 +1,7 @@
-# AxPDF: architecture
+# Documents: architecture
 
 A desktop PDF reader and editor in the style of Foxit PDF Editor (once called PhantomPDF), for **Windows and macOS**.
-"AxPDF" is a working name. Written as a plan before anything was built, and corrected to match what is there now. What was measured is in [docs/phase0-results.md](docs/phase0-results.md); numbers marked "target" are goals.
+Called AxPDF until 0.5.5. Written as a plan before anything was built, and corrected to match what is there now. What was measured is in [docs/phase0-results.md](docs/phase0-results.md); numbers marked "target" are goals.
 
 The order of work is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -127,8 +127,8 @@ The comparison with Foxit is still to be made: it needs a Windows PC that has it
 
 ```text
 crates/
-  axpdf/             the program: window, ribbon, pages, panels, dialogs, shortcuts
-  axpdf_document/    one open file: commands, undo, saving, recovery, printing, conversion
+  documents/             the program: window, ribbon, pages, panels, dialogs, shortcuts
+  documents_core/    one open file: commands, undo, saving, recovery, printing, conversion
 engine/
   crates/            Darkline's engine: core, export, js, ocr, ops, pdf3d, scan, sign
   vendor/            libraries under it that needed changes, each with its patch
@@ -137,9 +137,9 @@ docs/                limits, shortcuts, guides for testing
 tools/               installers and releases
 ```
 
-- Everything the window asks of a document goes through `axpdf_document`, on that document's own thread.
-- `axpdf_document` and `engine/` never depend on GPUI, so everything can be tested without a window.
-- There are two crates of ours, not the seven first planned: the window's parts share so much that separate crates only added walls. The engine's types are used directly for the same reason, so changing the engine would mean changing `axpdf_document`.
+- Everything the window asks of a document goes through `documents_core`, on that document's own thread.
+- `documents_core` and `engine/` never depend on GPUI, so everything can be tested without a window.
+- There are two crates of ours, not the seven first planned: the window's parts share so much that separate crates only added walls. The engine's types are used directly for the same reason, so changing the engine would mean changing `documents_core`.
 
 ### What came from Axcel
 
@@ -203,7 +203,7 @@ A black box over text is not redaction. Published research on 11 redaction tools
 - not leave the exact width of the removed words behind in the letter spacing
 - rewrite the whole file, reopen it, and check that its pages say no more than they should before reporting success
 
-If the check on the open document fails, nothing is changed. If the check on the saved file fails, the app says not to share it. `crates/axpdf_document/tests/redaction.rs` hides one word in over 50 places and looks for it in the raw file afterwards.
+If the check on the open document fails, nothing is changed. If the check on the saved file fails, the app says not to share it. `crates/documents_core/tests/redaction.rs` hides one word in over 50 places and looks for it in the raw file afterwards.
 
 ## 11. Safety with untrusted files
 
@@ -223,7 +223,7 @@ Offline: the recogniser built into macOS (Vision), and on Windows the one built 
 
 ```text
 +--------------------------------------------------------------------------+
-| [save undo redo]        Report.pdf - AxPDF        [search commands]  _ □ x|
+| [save undo redo]        Report.pdf - Documents        [search commands]  _ □ x|
 | File | Home | Edit | Organize | Comment | Convert | Form | Protect | View |
 | [Hand][Select] | [Edit text][Add text][Image] | [Highlight][Note] | [OCR] |
 +----+---------------------------------------------------+-----------------+

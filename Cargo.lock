@@ -539,46 +539,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "axpdf"
-version = "0.5.4"
-dependencies = [
- "accesskit",
- "async-channel",
- "axpdf_document",
- "gpui-pre",
- "gpui-pre-apple",
- "gpui-pre-platform",
- "image",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "serde",
- "serde_json",
- "smallvec",
- "tempfile",
- "unicode-segmentation",
- "windows 0.61.3",
- "winresource",
-]
-
-[[package]]
-name = "axpdf_document"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "memmap2",
- "png",
- "reader-core",
- "reader-export",
- "reader-js",
- "reader-ops",
- "reader-scan",
- "regex",
- "roxmltree",
- "tempfile",
-]
-
-[[package]]
 name = "backtrace"
 version = "0.3.77"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1749,6 +1709,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
+]
+
+[[package]]
+name = "documents"
+version = "0.5.5"
+dependencies = [
+ "accesskit",
+ "async-channel",
+ "documents_core",
+ "gpui-pre",
+ "gpui-pre-apple",
+ "gpui-pre-platform",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
+ "unicode-segmentation",
+ "windows 0.61.3",
+ "winresource",
+]
+
+[[package]]
+name = "documents_core"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "memmap2",
+ "png",
+ "reader-core",
+ "reader-export",
+ "reader-js",
+ "reader-ops",
+ "reader-scan",
+ "regex",
+ "roxmltree",
+ "tempfile",
 ]
 
 [[package]]
