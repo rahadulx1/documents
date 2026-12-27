@@ -1,13 +1,22 @@
 # Changes
 
-## Unreleased
+## [0.5.2] - 2026-12-28
+
+Found by comparing more than a thousand real documents before and after everything that writes them anew, and by thousands of random runs of edits, undo, saves and crashes.
+
+### Forms
 
 - Flattening a form lost the values of fields whose program had left drawing them to the reader, and showed the values of hidden fields.
-- You are told when a copy of a signed document is without its signature.
-- Text, stamps and pictures added to a page weren't seen when the page's own drawing left something open.
-- In a document with a page that can't be read, a change went to the page next to the one meant. Such a document is now only read.
-- Taking comments out under *Hidden data* also took links away, and form fields off the page.
+- A button's caption could be cut off when printed or flattened.
 - Fields on a page you deleted are no longer in the form's exported data before you save.
+
+### Editing and saving
+
+- Text, stamps and pictures added to a page weren't seen when the page's own drawing left something open.
+- In a document with a page that can't be read, a change could go to the page next to the one meant. Such a document is now only read.
+- Some damaged documents couldn't be saved. They are now written anew.
+- Taking comments out under *Hidden data* also took links away, and form fields off the page.
+- You are told when a copy of a signed document is without its signature.
 
 ## [0.5.1] - 2026-12-27
 
