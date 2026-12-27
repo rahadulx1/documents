@@ -200,7 +200,8 @@ fn rewrite(path: &Path, dir: &Path, bad: &Mutex<Vec<String>>, good: &AtomicUsize
     let was: Vec<_> = (0..pages).map(|p| see(first.document(), p)).collect();
     let lock = || EncryptOptions { user_password: "open".into(), owner_password: "change".into(), print: true, print_high_quality: true, modify: true, copy: true, annotate: true, fill_forms: true, accessibility: true, assemble: true, encrypt_metadata: true };
     let to = dir.join(format!("{name}.pdf"));
-    for how in ["flatten", "smaller", "lock", "unlock", "turn", "move"] {
+    for how in ["flatten", "smaller", "lock", "unlock", "turn", "move", "print", "print on Windows", "comments"] {
+        if std::env::var("AXPDF_HOW").is_ok_and(|h| !how.starts_with(&h)) { continue }
         let Ok(mut s) = Session::open(path, None) else { return };
         let mut order: Vec<usize> = (0..pages).collect();
         let done = match how {
@@ -210,6 +211,19 @@ fn rewrite(path: &Path, dir: &Path, bad: &Mutex<Vec<String>>, good: &AtomicUsize
             // What "lock" wrote.
             "unlock" => match Session::open(&to, Some("open")) { Ok(mut l) => l.save(None, SaveKind::Unprotect), Err(_) => continue },
             "turn" => s.apply(Op::Rotate { pages: vec![0], degrees: 90, absolute: false }).and_then(|_| s.apply(Op::Rotate { pages: vec![0], degrees: 270, absolute: false })).and_then(|_| s.save(Some(&to), SaveKind::Normal)),
+            // What goes to the printer. (Comments and fields may be kept from paper, so only pages
+            // without any.)
+            "print" | "print on Windows" => {
+                if was.iter().flatten().any(|w| w.2 > 0) { continue }
+                let _ = std::fs::remove_file(&to);
+                let o = axpdf_document::ops::print::PrintOptions { pages: (0..pages).collect(), drawn_by_us: how != "print", ..axpdf_document::ops::print::PrintOptions::all(pages) };
+                s.editor().and_then(|e| axpdf_document::ops::print::print_document(e, &o, &to)).map(|_| Default::default())
+            }
+            // Comments out as a file and in again: nothing new, nothing lost.
+            "comments" => {
+                if was.iter().flatten().all(|w| w.2 == 0) { continue }
+                s.comments_out().and_then(|(x, n)| if n == 0 { Ok(()) } else { s.comments_in(&x).map(drop) }).and_then(|_| { while s.snapshot(axpdf_document::Changed::Nothing).can_undo { s.undo()? } s.save(Some(&to), SaveKind::Normal) })
+            }
             _ => {
                 if s.document().page_count() < 2 { continue }
                 order.swap(0, 1);
