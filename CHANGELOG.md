@@ -8,6 +8,7 @@
 - The window opens inside small screens. Its title and the page controls could be cut off.
 - Everything can be used without a mouse: F6 goes from the page to the ribbon, the side panel and the status bar, Tab through their controls, the arrow keys through long lists, and Escape back to the page.
 - VoiceOver and Narrator are told the name and state of every control, and the words of the pages shown.
+- Unsaved changes to a document with a password are kept against a crash too, encrypted so that only its password opens them.
 - Redacting a word now also takes it out of links, scripts, names of places, page labels, articles, and the choices, tips and names of form fields. Before, copies there stayed in the file, and so did a comment's picture of the word.
 - A damaged scan could take gigabytes of memory.
 - Two kinds of damaged document no longer keep AxPDF busy for ever: a font with an endless table when drawn, and text placed nowhere when saved for Word.

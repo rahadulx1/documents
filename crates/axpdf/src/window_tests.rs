@@ -349,6 +349,34 @@ fn a_crash_loses_nothing(cx: &mut TestAppContext) {
     assert_eq!(kept(), 0, "nothing left once saved");
 }
 
+/// The same with a password, asked for again when the changes are brought back.
+#[gpui::test]
+fn a_crash_loses_nothing_of_a_protected_document(cx: &mut TestAppContext) {
+    use axpdf_document::ops::edit::EncryptOptions;
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha", "bravo"]);
+    let mut s = Session::open(&path, None).ok().unwrap();
+    s.apply(Op::Rotate { pages: vec![0], degrees: 90, absolute: false }).unwrap();
+    let o = EncryptOptions { user_password: "open".into(), owner_password: "change".into(), print: true, print_high_quality: true, modify: true, copy: true, annotate: true, fill_forms: true, accessibility: true, assemble: true, encrypt_metadata: true };
+    s.save(None, SaveKind::Encrypt(o)).unwrap();
+    let mut s = Session::open(&path, Some("open")).ok().unwrap();
+    s.apply(Op::InsertBlank { at: 2, count: 1, size: [200.0, 200.0] }).unwrap();
+    let keep = dir.path().join("recovery");
+    s.keep_recovery(&keep).unwrap();
+    drop(s);
+    // (This run made them, so only one that takes itself for ended offers them.)
+    let left = std::sync::Arc::new(axpdf_document::recovery::left(&keep, |_| false));
+    let other = file(dir.path(), "b.pdf", &["other"]);
+    let mut w = open(cx, dir.path(), vec![other]);
+    w.main.update_in(w.cx, |m, w, cx| { m.close_dialog(w, cx); m.bring_back(left, 0, None, w, cx) });
+    for word in ["no", "open"] {
+        w.until("it asks", |m| m.dialog.is_some());
+        w.answer(0, word);
+        w.press(0);
+    }
+    w.until("it is back", |m| m.tabs.len() == 2 && m.tab().is_some_and(|t| t.snap.as_ref().is_some_and(|s| s.modified && s.doc.page_count() == 3)));
+}
+
 #[gpui::test]
 fn two_documents_side_by_side(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

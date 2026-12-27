@@ -40,6 +40,7 @@ Everything known that is missing or works differently than you might expect.
 
 ## Saving
 
+- A new document isn't kept against a crash until you have saved it once.
 - After undoing back past a save that changed text, a crash before the next save loses what was changed since that save.
 
 ## Installing

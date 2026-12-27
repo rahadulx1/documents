@@ -302,12 +302,17 @@ impl Main {
             Err(OpenError::Password { wrong }) => {
                 let Some(path) = tab.path.clone() else { return };
                 tab.state = State::Failed("This document needs a password.".into());
+                let kept = self.rescue.waiting.remove(&id);
                 let ask = Dialog::new("Password needed", &["Open", "Cancel"], move |m, b, v, w, cx| {
                     if let Some(i) = m.tabs.iter().position(|t| t.id == id) {
                         m.remove_tab(i, w, cx);
                     }
                     if b == 0 {
-                        m.open_path(path.clone(), Some(v[1].text().to_string()), w, cx);
+                        let password = Some(v[1].text().to_string());
+                        match kept.clone() {
+                            Some((left, i)) => m.bring_back(left, i, password, w, cx),
+                            None => m.open_path(path.clone(), password, w, cx),
+                        }
                     }
                     Said::Close
                 }, cx)

@@ -115,9 +115,9 @@ impl Session {
     }
 
     /// A document with changes put back by [`crate::recovery`].
-    pub(crate) fn restored(base: Document, edit: EditDoc, path: PathBuf, saved: Option<(u64, i128)>) -> Result<Session> {
+    pub(crate) fn restored(base: Document, edit: EditDoc, path: PathBuf, saved: Option<(u64, i128)>, password: Option<&str>) -> Result<Session> {
         // Marked unsaved whatever its history says: that is what was recovered.
-        let mut s = Session { edit: Some(edit), saved_file: saved, saved_mark: u64::MAX, ..Session::new(base, Some(path), None) };
+        let mut s = Session { edit: Some(edit), saved_file: saved, saved_mark: u64::MAX, ..Session::new(base, Some(path), password) };
         s.refresh()?;
         Ok(s)
     }

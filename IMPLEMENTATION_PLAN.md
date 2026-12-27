@@ -1,6 +1,14 @@
 # AxPDF: implementation plan
 
-How to build what [ARCHITECTURE.md](ARCHITECTURE.md) describes. Written 27 December 2026.
+How [ARCHITECTURE.md](ARCHITECTURE.md) is built. The phases are kept as they were planned; this is where they stand.
+
+| Phase | State |
+|---|---|
+| 0 to 6 | Done. 0.5.0 is the first published preview |
+| 7 | In progress. Done: speed of every command on the large files (Mac), keyboard and screen reader, every ribbon button, guides, installers |
+| | Still to do: 24 hours of damaged files, a comparison with Foxit, use on a real Windows PC |
+
+**Done differently than planned:** pushes are tested on Windows only and releases on both systems, because a Mac at GitHub uses up a private repository's minutes ten times as fast; drawing was compared with Apple's engine and Poppler instead of PDFium; the three OCR engines weren't compared.
 
 **How it works:** eight phases. Each ends in something you can run and a list of checks that must pass on **both Windows and Mac**. From Phase 2 on, each phase ends with a preview release, so you can test on your Windows PC and send back a report, as with Axcel. There are no dates here, because the engine hasn't been tried yet; Phase 0 gives a basis for them.
 

@@ -80,6 +80,44 @@ fn joined_files_keep_their_order_and_names() {
     assert!(merge(&files, &files[0]).is_err());
 }
 
+/// A protected document's changes are kept too, readable only with its password.
+#[test]
+fn a_protected_documents_changes_survive_a_crash() {
+    use axpdf_document::{OpenError, ops::edit::EncryptOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let keep = dir.path().join("recovery");
+    let path = file(dir.path(), "a.pdf", &["a", "b"]);
+    let o = EncryptOptions { user_password: "open".into(), owner_password: "change".into(), print: true, print_high_quality: true, modify: true, copy: true, annotate: true, fill_forms: true, accessibility: true, assemble: true, encrypt_metadata: true };
+    Session::open(&path, None).ok().unwrap().save(None, SaveKind::Encrypt(o)).unwrap();
+    for saved in [false, true] {
+        let mut s = Session::open(&path, Some("open")).ok().unwrap();
+        if saved {
+            s.apply(text(1, "kept")).unwrap();
+            s.save(None, SaveKind::Normal).unwrap();
+        }
+        s.apply(text(0, "Zanzibar")).unwrap();
+        s.keep_recovery(&keep).unwrap();
+        let want = words(s.document());
+        drop(s);
+        for f in std::fs::read_dir(&keep).unwrap().flatten() {
+            let b = std::fs::read(f.path()).unwrap();
+            let base64 = b"WmFuemliYX";
+            assert!(!b.windows(8).any(|w| w == b"Zanzibar") && !b.windows(base64.len()).any(|w| w == base64), "in the clear in {:?}", f.path());
+        }
+        let found = recovery::left(&keep, |_| false);
+        assert!(found.len() == 1 && found[0].protected && found[0].lost.is_none());
+        assert!(matches!(found[0].restore(None), Err(OpenError::Password { wrong: false })));
+        assert!(matches!(found[0].restore(Some("no")), Err(OpenError::Password { wrong: true })));
+        let mut back = found[0].restore(Some("open")).ok().unwrap();
+        assert_eq!(words(back.document()), want);
+        back.save(None, SaveKind::Normal).unwrap();
+        back.keep_recovery(&keep).unwrap();
+        assert!(recovery::left(&keep, |_| false).is_empty());
+        assert!(matches!(Session::open(&path, None), Err(OpenError::Password { .. })), "still protected");
+        assert_eq!(words(Session::open(&path, Some("open")).ok().unwrap().document()), want);
+    }
+}
+
 #[test]
 fn unsaved_changes_survive_a_crash() {
     let dir = tempfile::tempdir().unwrap();
@@ -102,7 +140,7 @@ fn unsaved_changes_survive_a_crash() {
         let found = left();
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].document.as_path(), &found[0].lost), (path.as_path(), &None));
-        let mut back = found[0].restore().unwrap();
+        let mut back = found[0].restore(None).ok().unwrap();
         assert_eq!(words(back.document()), want);
         assert!(back.is_modified());
         assert_eq!(std::fs::read(&path).unwrap(), before, "recovering writes nothing to the document");

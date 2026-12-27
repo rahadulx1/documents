@@ -1,7 +1,7 @@
-# AxPDF: architecture plan
+# AxPDF: architecture
 
 A desktop PDF reader and editor in the style of Foxit PDF Editor (once called PhantomPDF), for **Windows and macOS**.
-"AxPDF" is a working name. Written 27 December 2026. Project facts were read from the projects' own repositories that day. **Nothing has been built or measured yet: every number marked "target" is a goal.**
+"AxPDF" is a working name. Written as a plan before anything was built, and corrected to match what is there now. What was measured is in [docs/phase0-results.md](docs/phase0-results.md); numbers marked "target" are goals.
 
 The order of work is in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -30,22 +30,15 @@ Writing a PDF engine from nothing would take most of the effort and still be the
 
 **Choice: A.** Use Darkline's engine crates, and reuse Axcel's ribbon, dialogs, themes, shortcuts and packaging for the interface.
 
-- **PDFium is still used, but only in tests**, as a second opinion on whether a page is drawn correctly.
+- **PDFium was meant as a second opinion on drawing.** Apple's engine and Poppler were used for that instead.
 - **PdfCraft is the fallback source** for single features, XFA forms above all.
 - **This choice is tested before it is final.** Phase 0 has pass/fail checks. If Darkline's engine fails on real files, C is tried next, then D. The interface talks to the engine through one narrow layer (section 5), so a swap doesn't discard the interface work.
 
-### Checked so far, and not checked
-
-| Checked | Not checked yet (Phase 0) |
-|---|---|
-| Licence (its JavaScript engine is MIT too), activity and crate layout | Building it on this Mac and on Windows |
-| `core`, `ops`, `sign`, `ocr`, `js`, `export` and `scan` list no interface library among their dependencies | Speed and memory on large files |
-| It states support for the features in section 3 | Whether those features work well |
-| Its own list of known gaps | Licences of its OCR models and of every indirect dependency |
+**How it turned out:** the engine passed Phase 0 and route A was kept. Its faults found since then are fixed in our copy and listed in `engine/UPSTREAM.md`.
 
 ## 3. Features against Foxit
 
-"Engine" means Darkline's documentation says it does this. It still has to pass our tests.
+"Engine" means the work underneath is Darkline's; it is held to our own tests. Everything marked 1.0 is in the app.
 
 | Area | Feature | Starting point | Version |
 |---|---|---|---|
@@ -110,7 +103,7 @@ Two reference machines: this Mac (M2, 8 GB) and your Windows PC. **An 8 GB machi
 | Idle | under 0.5% CPU |
 | Longest time the window may be held | 50 ms, for any command |
 
-Phase 0 measures the same files in Darkline and, if you have it, in Foxit. A target that proves wrong is changed in this file with the reason, not dropped silently.
+The comparison with Foxit is still to be made: it needs a Windows PC that has it. A target that proves wrong is changed in this file with the reason, not dropped silently.
 
 ## 5. Structure
 
@@ -133,29 +126,24 @@ Phase 0 measures the same files in Darkline and, if you have it, in Foxit. A tar
 ### Workspace
 
 ```text
-apps/axpdf/          the program: start-up, single instance, updates
 crates/
-  shell/             ribbon, tabs, dialogs, theme, shortcuts, text input   <- from Axcel
-  pageview/          pages on screen: tiles, selection, editing handles
-  panels/            thumbnails, bookmarks, comments, fields, layers, signatures
-  document/          document service, commands, undo, recovery, settings
-  engine_api/        the only door to the engine: our own types and traits
-  engine_darkline/   that door, implemented with the engine below
-  platform/          printing, clipboard, file dialogs, fonts, memory      <- partly from Axcel
-engine/              Darkline's engine crates and its patched libraries, at a fixed commit
-tests/corpus/        list of test files and how to get them
-tools/               drawing comparison, performance checks
+  axpdf/             the program: window, ribbon, pages, panels, dialogs, shortcuts
+  axpdf_document/    one open file: commands, undo, saving, recovery, printing, conversion
+engine/
+  crates/            Darkline's engine: core, export, js, ocr, ops, pdf3d, scan, sign
+  vendor/            libraries under it that needed changes, each with its patch
+  UPSTREAM.md        the commit it was taken from and every change we made
+docs/                limits, shortcuts, guides for testing
+tools/               installers and releases
 ```
 
-Rules, checked automatically on every push:
-- `shell`, `pageview` and `panels` never use engine types directly.
-- `document`, `engine_api` and `engine/` never depend on GPUI, so everything can be tested without a window.
+- Everything the window asks of a document goes through `axpdf_document`, on that document's own thread.
+- `axpdf_document` and `engine/` never depend on GPUI, so everything can be tested without a window.
+- There are two crates of ours, not the seven first planned: the window's parts share so much that separate crates only added walls. The engine's types are used directly for the same reason, so changing the engine would mean changing `axpdf_document`.
 
-### What comes from Axcel
+### What came from Axcel
 
-Ribbon, title bar, dialogs, menus, command search, light/dark theme, accessibility, text input, shortcuts, recent files, recovery, single instance, printing, memory measuring, installers and the release workflow.
-
-Much of it is written as part of Axcel's workbook window, so it must be separated first. It is **copied, not shared**, so work here can't break Axcel.
+Its look, its way of handling shortcuts, and its packaging were used as models. The code was written anew, because Axcel's is part of its workbook window.
 
 ## 6. Documents and undo
 
@@ -177,7 +165,7 @@ A document is **the original file, untouched, plus an ordered list of changes**.
 5. **Limits.** Finished tiles are kept within a memory limit and the oldest are dropped, from graphics memory too.
 6. **Dark pages.** Colours are changed when a page is drawn; photographs keep their colours.
 
-**Largest technical risk:** Darkline draws with its own toolkit, and we need its tiles inside GPUI. Whether GPUI can take in enough new tiles per frame at 120 Hz is unknown. It is the first thing Phase 0 tests.
+This was the largest technical risk, because Darkline draws with its own toolkit. In GPUI at most 0.6% of frames came late, on any of the large files.
 
 ## 8. Editing text
 
@@ -203,18 +191,19 @@ Every save, in this order:
 2. Open that file again and check it: page count, changed pages, signatures.
 3. Replace the original in one step. If any step fails, the original is untouched.
 
-Unsaved changes also go to a recovery file every few seconds and are offered after a crash. It is protected like the document: for an encrypted PDF the recovery file is encrypted too.
+Unsaved changes also go to a recovery file every few seconds and are offered after a crash. For a document with a password it is encrypted with the document's own key. A redaction of pictures not yet saved is not kept, since the file would hold what was taken out.
 
 ## 10. Redaction
 
 A black box over text is not redaction. Published research on 11 redaction tools found two that left the text in the file, and showed that exact letter spacing can give away removed words ([PoPETs 2023](https://petsymposium.org/popets/2023/popets-2023-0069.pdf)). So the app must:
 
 - delete the text, line art and image pixels underneath
-- remove the same words from the OCR layer, comments, bookmarks, form values, attachments, metadata and accessibility text, or list what it did not remove
+- remove the same words from everywhere else the document holds them: first the places known to repeat what pages say (the OCR layer, comments, bookmarks, form values, metadata, accessibility text), then everything the document reaches, whatever it is called
+- say what it did not look into: attached files, and words under three letters
 - not leave the exact width of the removed words behind in the letter spacing
-- rewrite the whole file, reopen it, and search for the removed text before reporting success
+- rewrite the whole file, reopen it, and check that its pages say no more than they should before reporting success
 
-**If that check fails, no file is produced.**
+If the check on the open document fails, nothing is changed. If the check on the saved file fails, the app says not to share it. `crates/axpdf_document/tests/redaction.rs` hides one word in over 50 places and looks for it in the raw file afterwards.
 
 ## 11. Safety with untrusted files
 
@@ -223,14 +212,12 @@ PDFs often come from strangers.
 - The engine is Rust. Limits on decoded size, nesting and drawing time stop files built to exhaust memory.
 - Scripts in PDFs can only calculate and check form fields. They get no files, no network and no other programs.
 - A PDF can't start a program. A web link shows its real address before opening.
-- The app goes online only to check for updates, and to check or timestamp a certificate signature. Both can be turned off.
+- The app goes online only to have a certificate signature's time confirmed, when that is chosen. *Updates* opens the releases page in the browser.
 - Certificate passwords are never saved, and private keys stay in the Windows or macOS key store where possible.
 
 ## 12. OCR
 
-Offline, through one interface with three possible engines: the one built into macOS (Vision), the one built into Windows, and Darkline's own model for identical results on both.
-
-Which is the default depends on Phase 0, because "same on both systems" and "most accurate" may conflict. Language support differs between them and must be checked for the languages you need.
+Offline: the recogniser built into macOS (Vision), and on Windows the one built into Windows. The results can differ a little between the two. Languages beyond Latin letters aren't tested.
 
 ## 13. Interface
 

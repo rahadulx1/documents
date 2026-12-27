@@ -250,6 +250,11 @@ impl Journal {
         if !allowed(doc) {
             return Err(bad("an encrypted document's edits, and a redaction waiting to be saved, aren't journaled"));
         }
+        Self::made(doc, mtime)
+    }
+
+    /// AxPDF: `of` for any document. An encrypted one's may only be written sealed (`keep`).
+    fn made(doc: &EditDoc, mtime: i128) -> Result<Journal> {
         let path = |s: &Source| s.path.clone().ok_or_else(|| bad("a document without a file can't be journaled"));
         let first = doc.source(0);
         let file = Identity::from_bytes(&path(first)?, first.data(), mtime);
@@ -282,7 +287,7 @@ impl Journal {
     /// is kept where it still is (the file opened, which a Save As leaves) or beside the journal
     /// (a save that wrote over it). `dir` is the journal's folder.
     pub fn of_saved(doc: &EditDoc, path: &Path, appended: bool, dir: &Path) -> Result<Journal> {
-        let mut j = Self::of(doc, 0)?;
+        let mut j = Self::made(doc, 0)?; // AxPDF: `keep` checks
         let base = doc.source(0).data();
         if appended {
             j.file = Identity::from_bytes(path, base, mtime(path));
@@ -312,6 +317,25 @@ impl Journal {
         j.path = Some(path.to_path_buf());
         j.disk = Some(Identity::of(path).map_err(|e| bad(format!("{}: {e}", path.display())))?);
         Ok(j)
+    }
+
+    /// AxPDF: keep `doc`'s edits in `dir`, sealed when it is encrypted: only its password opens them
+    /// again. `saved`: the file at `path` is one it was saved to. Not while a redaction of pictures
+    /// waits to be saved, or with pages from another encrypted document (`allowed`).
+    pub fn keep(doc: &EditDoc, path: &Path, mtime: i128, saved: bool, dir: &Path) -> Result<()> {
+        let sealed = doc.source(0).trailer.encrypted;
+        let others = (1..doc.source_count()).all(|i| !doc.source(i).trailer.encrypted);
+        let waiting = doc.history().iter().any(|o| matches!(o, Op::Redact { images, .. } if !images.is_empty()));
+        let key = if sealed { doc.source(0).file_key() } else { None };
+        if waiting || !others || sealed != key.is_some() {
+            return Ok(());
+        }
+        let j = if saved { Self::of_saved(doc, path, true, dir)? } else { Self::made(doc, mtime)? };
+        let done = match key {
+            None => j.write(dir).map(drop),
+            Some(k) => Log::create(&dir.join(file_name(j.document_path())), &j, doc.marks(), Some(k)).map(drop),
+        };
+        done.map_err(|e| Error::new(ErrorKind::Io, e.to_string()))
     }
 
     /// The document's file: where a restored tab points, and its saves go.

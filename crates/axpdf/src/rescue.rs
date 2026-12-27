@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub struct Rescue {
     pub dir: Option<Arc<PathBuf>>,
     _alive: Option<File>,
+    /// Tabs that bring back changes, for when they turn out to need a password.
+    pub waiting: std::collections::HashMap<u64, (Arc<Vec<recovery::Left>>, usize)>,
 }
 
 fn lock_of(dir: &Path, pid: u32) -> PathBuf {
@@ -26,7 +28,7 @@ fn alive(dir: &Path, pid: u32) -> bool {
 
 impl Rescue {
     pub fn new() -> Rescue {
-        let Some(dir) = crate::settings::recovery_dir() else { return Rescue { dir: None, _alive: None } };
+        let Some(dir) = crate::settings::recovery_dir() else { return Rescue { dir: None, _alive: None, waiting: Default::default() } };
         let _ = std::fs::create_dir_all(&dir);
         // Locks of runs that ended.
         for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -36,7 +38,7 @@ impl Rescue {
             }
         }
         let lock = File::create(lock_of(&dir, std::process::id())).ok().filter(|f| f.try_lock().is_ok());
-        Rescue { dir: Some(Arc::new(dir)), _alive: lock }
+        Rescue { dir: Some(Arc::new(dir)), _alive: lock, waiting: Default::default() }
     }
 }
 
@@ -58,7 +60,7 @@ impl Main {
         let list = left.clone();
         let mut d = Dialog::new("Unsaved changes were found", &["Recover", "Not now", "Discard"], move |m, b, _, w, cx| {
             match b {
-                0 => (0..list.len()).filter(|i| list[*i].lost.is_none()).for_each(|i| m.bring_back(list.clone(), i, w, cx)),
+                0 => (0..list.len()).filter(|i| list[*i].lost.is_none()).for_each(|i| m.bring_back(list.clone(), i, None, w, cx)),
                 2 => for l in list.iter() {
                     if let Err(e) = l.discard() {
                         m.say(format!("They couldn't be removed: {}", e.message), true, cx);
@@ -71,7 +73,7 @@ impl Main {
         .note("AxPDF closed before these were saved. Recovering opens them with their changes, still unsaved. The files on disk are as you last saved them.");
         for l in left.iter() {
             let name = l.document.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let changes = if l.edits == 1 { "1 change".into() } else { format!("{} changes", l.edits) };
+            let changes = if l.protected { "changes that its password opens".into() } else if l.edits == 1 { "1 change".into() } else { format!("{} changes", l.edits) };
             d = d.fact(name, match &l.lost {
                 None => changes,
                 Some(why) => format!("{changes} that can't be put back: {why}"),
@@ -80,12 +82,16 @@ impl Main {
         self.show(d.note("If you choose Not now and then change one of these documents, its older changes are replaced."), window, cx);
     }
 
-    fn bring_back(&mut self, left: Arc<Vec<recovery::Left>>, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn bring_back(&mut self, left: Arc<Vec<recovery::Left>>, i: usize, password: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let path = left[i].document.clone();
         if let Some(at) = self.tabs.iter().position(|t| t.path.as_ref() == Some(&path)) {
             self.remove_tab(at, window, cx);
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.open_session(name, Some(path), move || guarded(|| left[i].restore()).map_err(|e| OpenError::Failed(format!("The changes couldn't be put back: {}", e.message))), window, cx);
+        let mine = left.clone();
+        self.open_session(name, Some(path), move || {
+            guarded(|| Ok(left[i].restore(password.as_deref()))).unwrap_or_else(|e| Err(OpenError::Failed(e.message)))
+        }, window, cx);
+        self.rescue.waiting.insert(self.ids, (mine, i));
     }
 }

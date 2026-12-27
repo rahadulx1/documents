@@ -1,6 +1,6 @@
 //! Unsaved changes, kept in a small file beside the settings, so a crash loses none of them.
 
-use crate::Session;
+use crate::{OpenError, Session};
 use reader_core::{Document, Error, ErrorKind, Result};
 use reader_ops::edit::journal::{self, Fit, Journal};
 use std::path::{Path, PathBuf};
@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 pub struct Left {
     file: PathBuf,
     pub document: PathBuf,
+    /// How many; not known of a protected document until it is open.
     pub edits: usize,
+    pub protected: bool,
     /// Why they can't be put back, if they can't.
     pub lost: Option<String>,
 }
@@ -29,22 +31,35 @@ pub fn left(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<Left> {
                 Fit::Changed(why) => Some(why),
                 Fit::Missing => Some("the document is no longer there".into()),
             };
-            Some(Left { document: j.document_path().to_path_buf(), edits: j.edits(), lost, file })
+            Some(Left { document: j.document_path().to_path_buf(), edits: j.edits(), lost, protected: j.sealed(), file })
         })
         .collect()
 }
 
 impl Left {
-    /// The document with its changes put back, still unsaved.
-    pub fn restore(&self) -> Result<Session> {
-        let j = Journal::read(&self.file)?;
-        let mut ed = j.open(None)?;
+    /// The document with its changes put back, still unsaved. Those of a protected document are
+    /// kept so that only its password opens them.
+    pub fn restore(&self, password: Option<&str>) -> std::result::Result<Session, OpenError> {
+        if self.protected && password.is_none() {
+            return Err(OpenError::Password { wrong: false });
+        }
+        self.put_back(password).map_err(|e| match e.kind {
+            ErrorKind::Encrypted => OpenError::Password { wrong: password.is_some() },
+            _ => OpenError::Failed(format!("The changes couldn't be put back: {}", e.message)),
+        })
+    }
+    fn put_back(&self, password: Option<&str>) -> Result<Session> {
+        let mut j = Journal::read(&self.file)?;
+        let mut ed = j.open(password)?;
+        if let Some(key) = ed.source(0).file_key() {
+            j.unseal(key)?;
+        }
         let base = Document::from_engine(ed.source(0).engine_pdf())?;
         if let (_, Some(e)) = j.replay(&mut ed) {
             return Err(e);
         }
         let saved = j.disk.as_ref().map(|d| (d.size, d.mtime));
-        Session::restored(base, ed, j.document_path().to_path_buf(), saved)
+        Session::restored(base, ed, j.document_path().to_path_buf(), saved, password)
     }
     pub fn discard(&self) -> Result<()> {
         let dir = self.file.parent().unwrap_or(Path::new("."));
@@ -59,8 +74,8 @@ pub fn forget(dir: &Path, document: &Path) {
 
 impl Session {
     /// Bring the recovery file in `dir` up to date: written while there are unsaved changes, gone
-    /// when there are none. Protected documents are left out (the file would hold in clear what
-    /// their password protects), as are documents never saved, which have no file to go back to.
+    /// when there are none. A protected document's is encrypted with its own key. Documents never
+    /// saved are left out: they have no file to go back to.
     pub fn keep_recovery(&mut self, dir: &Path) -> Result<()> {
         if self.rewritten {
             // The file its changes were made on is no longer there to put them back on.
@@ -73,12 +88,7 @@ impl Session {
             return journal::remove(dir, &path).map_err(io);
         }
         let (opened, saved) = (self.opened_mtime(), self.was_saved());
-        let ed = self.editor()?;
-        if !journal::allowed(ed) {
-            return Ok(());
-        }
-        let j = if saved { Journal::of_saved(ed, &path, true, dir)? } else { Journal::of(ed, opened)? };
-        j.write(dir).map(drop).map_err(io)
+        Journal::keep(self.editor()?, &path, opened, saved, dir)
     }
 
     /// The document was closed without saving on purpose: nothing to recover.
