@@ -6,6 +6,8 @@ use super::obj::{Dict, Obj, Ref};
 pub struct P<'a> {
     pub b: &'a [u8],
     pub i: usize,
+    /// AxPDF: a page's content, read as leniently as the renderer reads it.
+    pub content: bool,
 }
 
 fn ws(c: u8) -> bool {
@@ -20,7 +22,7 @@ impl<'a> P<'a> {
     /// At `i`, or at the end past it (`startxref`, `/Prev` or `/XRefStm` past the end of the file
     /// sliced past it).
     pub fn new(b: &'a [u8], i: usize) -> Self {
-        P { b, i: i.min(b.len()) }
+        P { b, i: i.min(b.len()), content: false }
     }
     pub fn skip_ws(&mut self) {
         while self.i < self.b.len() {
@@ -173,7 +175,16 @@ impl<'a> P<'a> {
                         self.i += 1;
                         return Some(Obj::Array(a));
                     }
-                    a.push(self.obj(src, depth + 1)?);
+                    let at = self.i;
+                    match self.obj(src, depth + 1) {
+                        Some(o) => a.push(o),
+                        // AxPDF: an operator inside an array of text is passed over.
+                        None if self.content && self.b.get(at).is_some_and(|c| c.is_ascii_alphabetic()) => {
+                            self.i = at;
+                            self.token();
+                        }
+                        None => return None,
+                    }
                 }
             }
             _ => {
@@ -205,10 +216,25 @@ impl<'a> P<'a> {
                     self.i = save;
                     return Some(Obj::Int(n));
                 }
-                s.parse::<f64>().ok().map(Obj::Real)
+                s.parse::<f64>().ok().map(Obj::Real).or_else(|| if self.content { odd_number(s) } else { None })
             }
         }
     }
+}
+
+/// AxPDF: a number written wrongly, as the renderer takes it: a sign or a point alone is 0, and what
+/// follows a second minus is left out.
+fn odd_number(s: &str) -> Option<Obj> {
+    if !s.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.')) {
+        return None;
+    }
+    let sign = s.starts_with(['+', '-']) as usize;
+    let body = &s[sign..];
+    if !body.bytes().any(|c| c.is_ascii_digit()) {
+        return Some(Obj::Int(0));
+    }
+    let end = body.find('-').filter(|&e| body[..e].bytes().any(|c| c.is_ascii_digit())).unwrap_or(body.len());
+    s[..sign + end].parse::<f64>().ok().map(Obj::Real)
 }
 
 /// The last `startxref` offset.

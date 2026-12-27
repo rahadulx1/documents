@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+Found by redacting a word in each of the first pages of more than a thousand real documents.
+
+- Redacting a word took out its whole line in documents whose fonts have character tables of their own or give no widths. Now only the word goes.
+- Text set downwards, text in a font set through a graphics state, and text with slips in how its gaps are written couldn't be redacted (AxPDF said so and changed nothing).
+
 ## [0.5.3] - 2026-12-28
 
 - The view can be turned without changing the document: *Turn the view* on the View tab, or Ctrl+Shift+L and Ctrl+Shift+R (⌘⇧L and ⌘⇧R).

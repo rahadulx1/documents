@@ -128,11 +128,15 @@ pub(crate) struct FontInfo {
     pub(crate) ascent: f64,
     pub(crate) descent: f64,
     pub(crate) known: bool,
+    /// AxPDF: for a font with a character map of its own, or set downwards: how the renderer reads
+    /// each string of the content being cut into codes (their lengths and advances).
+    codes: Option<HashMap<Vec<u8>, Vec<(usize, f64)>>>,
+    vertical: bool,
 }
 
 pub(crate) fn font_info(d: &EditDoc, font: &Dict) -> FontInfo {
     let subtype = font.name(b"Subtype").unwrap_or(b"").to_vec();
-    let mut f = FontInfo { two_byte: false, widths: HashMap::new(), default: 500.0, scale: 0.001, ascent: 0.8, descent: -0.2, known: true };
+    let mut f = FontInfo { two_byte: false, widths: HashMap::new(), default: 500.0, scale: 0.001, ascent: 0.8, descent: -0.2, known: true, codes: None, vertical: false };
     let desc = |x: &Dict| d.dget(x, b"FontDescriptor").and_then(|o| o.as_dict().cloned());
     let metrics = |f: &mut FontInfo, fd: Option<Dict>| {
         if let Some(fd) = fd {
@@ -223,6 +227,29 @@ pub(crate) fn font_info(d: &EditDoc, font: &Dict) -> FontInfo {
     f
 }
 
+/// AxPDF: whether `font` is a composite font whose text isn't plainly two-byte codes set across.
+fn mapped(d: &EditDoc, font: &Dict) -> bool {
+    font.name(b"Subtype") == Some(b"Type0") && !matches!(d.dget(font, b"Encoding"), Some(Obj::Name(n)) if n == b"Identity-H")
+}
+
+/// AxPDF: `strings` as the renderer reads them in `drawn`: each one's codes' lengths and advances.
+fn read_codes(drawn: &hayro_font::Font, strings: &[Vec<u8>], f: &mut FontInfo) {
+    f.vertical = !drawn.is_horizontal();
+    f.known = true;
+    let read = |b: &Vec<u8>| {
+        let (mut at, mut out) = (0, Vec::new());
+        while at < b.len() {
+            let (code, len) = drawn.read_code(b, at);
+            let len = len.clamp(1, b.len() - at);
+            let w = drawn.code_advance(code);
+            out.push((len, if f.vertical { w.y } else { w.x }));
+            at += len;
+        }
+        (b.clone(), out)
+    };
+    f.codes = Some(strings.iter().map(read).collect());
+}
+
 /// AxPDF: the widths `font` leaves out of a one-byte font, as the renderer draws them (`drawn`): by
 /// its encoding and its own or the standard font's metrics. Guessed, they put the text after such a
 /// letter where it isn't, and an area over it missed.
@@ -236,6 +263,7 @@ pub(crate) fn drawn_widths(d: &EditDoc, font: &Dict, drawn: &hayro_font::Font, f
             f.widths.insert(c, drawn.code_advance(c).x);
         }
     }
+    f.known = true;
 }
 
 /// A Type 3 font's glyphs: little content streams, drawn through the font matrix.
@@ -298,7 +326,9 @@ struct Ctx<'a> {
     page: usize,
     rects: &'a [[f64; 4]],
     report: &'a mut RedactReport,
-    fonts: HashMap<(Vec<u8>, usize), FontInfo>,
+    fonts: HashMap<(Vec<u8>, usize), std::rc::Rc<FontInfo>>,
+    /// AxPDF: how many contents were gone through: each names its fonts its own way.
+    scopes: usize,
     depth: usize,
     /// The redacted text, normalised (`norm`).
     terms: &'a [String],
@@ -1345,9 +1375,24 @@ fn ref_reachable_from_page(d: &EditDoc, pid: Ref, target: Ref) -> bool {
 /// Rewrite one content stream. Returns the new operations and form copies to register in its
 /// resources (name, object), or None when nothing changed.
 fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &mut Ctx) -> Option<Rewritten> {
-    let font_dict = d.dget(res, b"Font").and_then(|f| f.as_dict().cloned()).unwrap_or_default();
+    let mut font_dict = d.dget(res, b"Font").and_then(|f| f.as_dict().cloned()).unwrap_or_default();
     let xobjects = d.dget(res, b"XObject").and_then(|f| f.as_dict().cloned()).unwrap_or_default();
-    let font_scope = cx.depth;
+    let font_scope = cx.scopes;
+    cx.scopes += 1;
+    let gs_dict = d.dget(res, b"ExtGState").and_then(|e| e.as_dict().cloned()).unwrap_or_default();
+    // AxPDF: what's said in fonts with character maps of their own, to be read once for each.
+    let is_mapped = |o: &Obj| d.resolve(o).as_dict().is_some_and(|f| mapped(d, f));
+    let gs_font = |eg: &Obj| d.resolve(eg).as_dict().and_then(|e| d.dget(e, b"Font")).and_then(|f| f.as_array().cloned());
+    let strings: Vec<Vec<u8>> = if font_dict.0.iter().any(|(_, f)| is_mapped(f)) || gs_dict.0.iter().any(|(_, g)| gs_font(g).is_some_and(|f| f.first().is_some_and(is_mapped))) {
+        let said = |o: &Obj| match o {
+            Obj::Str(b) => vec![b.to_vec()],
+            Obj::Array(a) => a.iter().filter_map(|x| if let Obj::Str(b) = x { Some(b.to_vec()) } else { None }).collect(),
+            _ => Vec::new(),
+        };
+        ops.iter().filter(|o| matches!(o.operator.as_str(), "Tj" | "TJ" | "'" | "\"")).flat_map(|o| o.operands.iter().flat_map(said)).collect::<HashSet<_>>().into_iter().collect()
+    } else {
+        Vec::new()
+    };
     let mut gs = GState { ctm: base, tr: 0.0, clip: None, fill_pat: None, stroke_pat: None, font: None, size: 0.0, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0 };
     let mut stack: Vec<GState> = Vec::new();
     let (mut tm, mut tlm) = (Affine::IDENTITY, Affine::IDENTITY);
@@ -1366,6 +1411,17 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
     let mut spans: Vec<(Option<usize>, Option<i64>, bool)> = Vec::new();
     let mark = |spans: &mut Vec<(Option<usize>, Option<i64>, bool)>| spans.iter_mut().for_each(|s| s.2 = true);
     for op in ops {
+        // AxPDF: a graphics state may set the font.
+        if op.operator == "gs"
+            && let Some(name) = op.operands.first().and_then(|x| x.as_name())
+            && let Some(f) = gs_dict.get(name).and_then(|g| d.resolve(g).as_dict().and_then(|e| d.dget(e, b"Font"))).and_then(|f| f.as_array().cloned())
+            && let [font, size] = f.as_slice()
+        {
+            let key = [b"\0gs ", name].concat();
+            font_dict.set(key.clone(), font.clone());
+            gs.font = Some(key);
+            gs.size = d.resolve(size).as_f64().unwrap_or(0.0);
+        }
         // A path is held until what paints it, then cut to the outside of the areas.
         match op.operator.as_str() {
             "m" | "l" | "c" | "v" | "y" | "h" | "re" | "W" | "W*" => {
@@ -1662,11 +1718,15 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
                     let fi = d.dget(&font_dict, &fname).and_then(|f| f.as_dict().cloned()).map(|f| {
                         let mut fi = font_info(d, &f);
                         if let Some(drawn) = font_dict.get(&fname).and_then(|e| super::text::drawn_font(d, &hayro_font::FontCache::new(), e)) {
-                            drawn_widths(d, &f, &drawn, &mut fi);
+                            if mapped(d, &f) {
+                                read_codes(&drawn, &strings, &mut fi);
+                            } else {
+                                drawn_widths(d, &f, &drawn, &mut fi);
+                            }
                         }
                         fi
-                    }).unwrap_or(FontInfo { two_byte: false, widths: HashMap::new(), default: 500.0, scale: 0.001, ascent: 0.8, descent: -0.2, known: false });
-                    cx.fonts.insert(key.clone(), fi);
+                    }).unwrap_or(FontInfo { two_byte: false, widths: HashMap::new(), default: 500.0, scale: 0.001, ascent: 0.8, descent: -0.2, known: false, codes: None, vertical: false });
+                    cx.fonts.insert(key.clone(), std::rc::Rc::new(fi));
                 }
                 if !cx.type3.contains_key(&key) {
                     let t3 = d.dget(&font_dict, &fname).and_then(|f| f.as_dict().cloned()).and_then(|f| type3_of(d, &f)).map(std::rc::Rc::new);
@@ -1696,12 +1756,21 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
                         Obj::Str(bytes) => {
                             let step = if f.two_byte { 2 } else { 1 };
                             let mut keep: Vec<u8> = Vec::new();
-                            for code_bytes in bytes.chunks(step) {
+                            let read = f.codes.as_ref().and_then(|c| c.get(&bytes[..]));
+                            whole |= f.codes.is_some() && read.is_none();
+                            let mut at = 0;
+                            let mut k = 0;
+                            while at < bytes.len() {
+                                let (len, given) = read.and_then(|r| r.get(k)).map_or((step.min(bytes.len() - at), None), |&(l, w)| (l, Some(w)));
+                                let code_bytes = &bytes[at..at + len];
+                                (at, k) = (at + len, k + 1);
                                 let code = code_bytes.iter().fold(0u32, |a, &b| a << 8 | b as u32);
-                                let w0 = f.widths.get(&code).copied().unwrap_or(f.default) * f.scale;
-                                let center = trm(tm) * Point::new(w0 / 2.0, (f.ascent + f.descent) / 2.0);
-                                let space = if step == 1 && code == 32 { gs.tw } else { 0.0 };
-                                let tx = (w0 * gs.size + gs.tc + space) * gs.th;
+                                let w0 = given.unwrap_or_else(|| f.widths.get(&code).copied().unwrap_or(f.default)) * f.scale;
+                                // (Set downwards, a glyph hangs from the pen, centred on it.)
+                                let center = trm(tm) * if f.vertical { Point::new(0.0, w0 / 2.0) } else { Point::new(w0 / 2.0, (f.ascent + f.descent) / 2.0) };
+                                let space = if len == 1 && code == 32 { gs.tw } else { 0.0 };
+                                let along = w0 * gs.size + gs.tc + space;
+                                let step_by = if f.vertical { (0.0, along) } else { (along * gs.th, 0.0) };
                                 // A Type 3 glyph reaching into an area (by its own box, not its
                                 // advance): its procedure is cut like a form, drawn after the text
                                 // object, and the glyph leaves the text.
@@ -1749,10 +1818,9 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
                                             if !keep.is_empty() {
                                                 new_items.push(Obj::Str(std::mem::take(&mut keep)));
                                             }
-                                            let space = if step == 1 && code == 32 { gs.tw } else { 0.0 };
                                             *run.get_or_insert(0.0) += -(w0 * gs.size + gs.tc + space) * 1000.0 / gs.size;
                                             removed_here += 1;
-                                            tm *= Affine::translate((tx, 0.0));
+                                            tm *= Affine::translate(step_by);
                                             continue;
                                         }
                                     }
@@ -1777,7 +1845,7 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
                                     }
                                     keep.extend_from_slice(code_bytes);
                                 }
-                                tm *= Affine::translate((tx, 0.0));
+                                tm *= Affine::translate(step_by);
                             }
                             if !keep.is_empty() {
                                 new_items.push(Obj::Str(keep));
@@ -1785,7 +1853,8 @@ fn rewrite(d: &mut EditDoc, ops: Vec<Operation>, res: &Dict, base: Affine, cx: &
                         }
                         other => {
                             if let Some(v) = other.as_f64() {
-                                tm *= Affine::translate((-v / 1000.0 * gs.size * gs.th, 0.0));
+                                let by = -v / 1000.0 * gs.size;
+                                tm *= Affine::translate(if f.vertical { (0.0, by) } else { (by * gs.th, 0.0) });
                                 match (&mut run, new_items.last_mut()) {
                                     (Some(r), _) => *r += v,
                                     (None, Some(Obj::Real(x))) => *x += v,
@@ -2009,7 +2078,7 @@ fn redact_cell(d: &mut EditDoc, res: &Dict, name: &[u8], base: Affine, areas: &[
     let pres = d.dget(&p.dict, b"Resources").and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     let terms = cx.terms;
     let (pops, ok) = parse_complete(&content);
-    let mut sub = Ctx { page: cx.page, rects: &rects, report: &mut *cx.report, fonts: HashMap::new(), depth: cx.depth + 1, terms, mcids: Vec::new(), to_page: Affine::IDENTITY, page_box: kurbo::Rect::ZERO, raster: Vec::new(), type3: HashMap::new(), images: cx.images, rewritten_images: &mut *cx.rewritten_images, complete: ok };
+    let mut sub = Ctx { page: cx.page, rects: &rects, report: &mut *cx.report, fonts: HashMap::new(), scopes: 0, depth: cx.depth + 1, terms, mcids: Vec::new(), to_page: Affine::IDENTITY, page_box: kurbo::Rect::ZERO, raster: Vec::new(), type3: HashMap::new(), images: cx.images, rewritten_images: &mut *cx.rewritten_images, complete: ok };
     let res = rewrite(d, pops, &pres, Affine::IDENTITY, &mut sub);
     if !sub.complete {
         cx.complete = false;
@@ -2595,6 +2664,7 @@ pub fn redact(d: &mut EditDoc, areas: &[(usize, Vec<[f64; 4]>)], images: &[Redac
             rects: &user,
             report: &mut report,
             fonts: HashMap::new(),
+            scopes: 0,
             depth: 0,
             terms: &terms,
             mcids: Vec::new(),

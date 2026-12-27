@@ -38,6 +38,7 @@ pub fn parse_complete(b: &[u8]) -> (Vec<Operation>, bool) {
 /// operator's end), for [`splice`].
 pub fn parse_spans(b: &[u8]) -> (Vec<Operation>, Vec<Range<usize>>, bool) {
     let mut p = P::new(b, 0);
+    p.content = true;
     let mut ops = Vec::new();
     let mut spans = Vec::new();
     let mut operands = Vec::new();

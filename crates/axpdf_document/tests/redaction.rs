@@ -353,3 +353,40 @@ fn a_word_after_letters_without_widths_goes() {
         assert!(!left.contains(SECRET) && left.contains("public") && left.contains("ending words"), "{font}: {left}");
     }
 }
+
+/// Text said in every way a page can say it: the word marked goes, the rest of its line stays.
+#[test]
+fn only_the_word_goes_however_its_said() {
+    let line = "public Zanzibar ending words";
+    let wide = "<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>";
+    let hex: String = line.bytes().map(|b| format!("{b:02x}")).collect();
+    // One-byte codes to the glyphs of a composite font, by a character map of its own.
+    let map = stream("/Type/CMap/CMapName/Own/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>", b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Own def /CMapType 1 def 1 begincodespacerange <00> <ff> endcodespacerange 1 begincidrange <00> <ff> 0 endcidrange endcmap end end");
+    let unicode = stream("", b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfrange <20> <7e> <0020> endbfrange endcmap end end");
+    let under = b"<</Type/Font/Subtype/CIDFontType2/BaseFont/Arial/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 620/FontDescriptor 9 0 R>>".to_vec();
+    let descriptor = b"<</Type/FontDescriptor/FontName/Arial/Flags 32/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 900/Descent -200/CapHeight 700/StemV 80>>".to_vec();
+    let own = |encoding: &str| format!("<</Type/Font/Subtype/Type0/BaseFont/Arial/Encoding {encoding}/ToUnicode 7 0 R/DescendantFonts[8 0 R]>>");
+    let mapped = made(&format!("BT /F1 12 Tf 72 700 Td <{hex}> Tj ET")).obj(map.clone()).obj(unicode.clone()).obj(under.clone()).obj(descriptor.clone());
+    let form = |font: usize, y: usize| stream(&format!("/Type/XObject/Subtype/Form/BBox[0 0 612 792]/Resources<</Font<</F1 {font} 0 R>>>>"), format!("BT /F1 12 Tf 72 {y} Td ({line}) Tj ET").as_bytes());
+    let cases: Vec<(&str, Made)> = vec![
+        ("by a map of its own", Made { font: own("6 0 R"), ..mapped }),
+        ("in a font a graphics state sets", made(&format!("BT /G gs 72 700 Td ({line}) Tj ET")).res("/ExtGState<</G<</Font[5 0 R 14]>>>>")),
+        ("with a sign alone among its gaps", made("BT /F1 12 Tf 72 700 Td [(public Zan)-(zibar)-4( ending words)] TJ ET")),
+        ("with an operator among its gaps", made("BT /F1 12 Tf 72 700 Td [(public ) 0 Tc -9 (Zanzibar) 0 Tc -9 ( ending words)] TJ ET")),
+        ("in a font without widths", Made { font: "<</Type/Font/Subtype/TrueType/BaseFont/Tahoma/Encoding/WinAnsiEncoding>>".into(), ..made(&format!("BT /F1 12 Tf 72 700 Td ({line}) Tj ET")) }),
+        ("in two forms that name two fonts alike", made("/A Do /B Do").res("/XObject<</A 7 0 R/B 8 0 R>>").obj(wide).obj(form(5, 600)).obj(form(6, 700))),
+    ];
+    for (how, m) in cases {
+        let mut s = Session::from_bytes(m.bytes()).unwrap();
+        let t = s.document().text_page(0).unwrap();
+        let text: String = t.chars.iter().map(|c| c.c).collect();
+        assert!(text.contains(SECRET), "{how}: {text}");
+        let count = text.matches(SECRET).count();
+        // The last of them, as it's drawn.
+        let at = t.chars.iter().rposition(|c| c.c == 'Z').unwrap();
+        let (a, b) = (t.chars[at].quad.bbox(), t.chars[at + SECRET.len() - 1].quad.bbox());
+        s.redact(&vec![(0, vec![[a.x0 as f64, a.y0 as f64, b.x1 as f64, a.y1 as f64]])]).unwrap_or_else(|e| panic!("{how}: {}", e.message));
+        let left = s.document().text_page(0).unwrap().text();
+        assert!(left.matches(SECRET).count() < count && left.matches("public").count() == count && left.matches("ending words").count() == count, "{how}: {left}");
+    }
+}
