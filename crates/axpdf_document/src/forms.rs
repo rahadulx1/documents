@@ -70,7 +70,7 @@ impl Session {
         let mut fields = certificate::fields_with_signatures(ed);
         // Those of deleted pages stay in the document until it is saved, for undo. They are no
         // longer part of the form.
-        if !ed.picks().iter().enumerate().all(|(i, p)| (p.source, p.page) == (0, i)) || ed.picks().len() != ed.source(0).page_refs().len() {
+        if ed.pages() != ed.source(0).page_refs() {
             fields.retain(|f| f.widgets.iter().any(|w| w.page.is_some()));
         }
         Ok(fields)
