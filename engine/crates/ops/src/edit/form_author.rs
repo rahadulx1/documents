@@ -1453,6 +1453,9 @@ pub fn flatten(d: &mut EditDoc, pages: Option<&[usize]>) -> Result<usize> {
             return Err(invalid(format!("page {} isn't in the document ({} pages)", p + 1, d.page_count())));
         }
     }
+    // AxPDF: many programs leave drawing the values to whoever shows the form. Without this they
+    // would be gone from the page; one that can't be drawn stops it instead.
+    forms::ensure_appearances(d)?;
     let all = forms::fields(d);
     let mut field_widgets: HashMap<Ref, Vec<Ref>> = HashMap::new();
     for f in &all {
@@ -1477,6 +1480,11 @@ pub fn flatten(d: &mut EditDoc, pages: Option<&[usize]>) -> Result<usize> {
         let mut content = String::new();
         for wref in &targets {
             let Some(wd) = d.get_dict(*wref) else { continue };
+            // AxPDF: a hidden field goes without being shown, as a hidden comment does.
+            let flags = wd.get(b"F").and_then(|o| d.resolve(o).as_f64()).unwrap_or(0.0) as u32;
+            if flags & (forms::F_HIDDEN | forms::F_NO_VIEW) != 0 {
+                continue;
+            }
             let Some(rect) = wd.get(b"Rect").and_then(|r| rect_of(d, r)) else { continue };
             let Some(ap) = normal_appearance(d, &wd) else { continue };
             let Some(sd) = d.get_dict(ap) else { continue };

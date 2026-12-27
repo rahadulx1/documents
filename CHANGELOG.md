@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Flattening a form lost the values of fields whose program had left drawing them to the reader, and showed the values of hidden fields.
 - Taking comments out under *Hidden data* also took links away, and form fields off the page.
 - Fields on a page you deleted are no longer in the form's exported data before you save.
 

@@ -293,3 +293,97 @@ fn taking_comments_out_leaves_the_form() {
     assert!(fields.len() == 1 && fields[0].widgets.len() == 1 && fields[0].widgets[0].in_annots, "the field is still on the page");
     assert_eq!(s.parts(0, &[]).unwrap().links.len(), 1);
 }
+
+/// Each choice takes out its own kind and nothing else.
+#[test]
+fn each_kind_of_hidden_data_goes_alone() {
+    let content = "BT /F1 12 Tf 72 700 Td (Plain words) Tj ET BT 3 Tr /F1 12 Tf 72 600 Td (Unseen words) Tj ET";
+    let data = "attached";
+    let all = [
+        "<</Type/Catalog/Pages 2 0 R/Outlines 12 0 R/OpenAction 11 0 R/AcroForm<</Fields[7 0 R]/DA(/F1 12 Tf 0 g)/DR<</Font<</F1 5 0 R>>>>>>/Names<</EmbeddedFiles<</Names[(a.txt) 9 0 R]>>>>>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Annots[6 0 R 7 0 R 8 0 R]/Resources<</Font<</F1 5 0 R>>>>>>".into(),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".into(),
+        "<</Type/Annot/Subtype/Text/Rect[10 10 30 30]/Contents(A remark)/P 3 0 R>>".into(),
+        "<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/V(Ann)/DA(/F1 12 Tf 0 g)/Rect[40 300 240 320]/F 4/P 3 0 R>>".into(),
+        "<</Type/Annot/Subtype/Link/Rect[72 690 140 712]/Border[0 0 0]/A<</S/URI/URI(https://example.com/)>>>>".into(),
+        "<</Type/Filespec/F(a.txt)/UF(a.txt)/EF<</F 10 0 R>>>>".into(),
+        format!("<</Type/EmbeddedFile/Length {}>>stream\n{data}\nendstream", data.len()),
+        "<</S/JavaScript/JS(app.alert\\(1\\))>>".into(),
+        "<</Type/Outlines/First 13 0 R/Last 13 0 R/Count 1>>".into(),
+        "<</Title(A bookmark)/Parent 12 0 R/Dest[3 0 R/Fit]>>".into(),
+        "<</Title(A title)/Author(Somebody)>>".into(),
+    ];
+    let mut b = "%PDF-1.7\n".to_string();
+    let mut at = vec![];
+    for (i, o) in all.iter().enumerate() {
+        at.push(b.len());
+        b += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let x = b.len();
+    b += &format!("xref\n0 {}\n0000000000 65535 f \n", all.len() + 1);
+    for a in at { b += &format!("{a:010} 00000 n \n") }
+    b += &format!("trailer<</Size {}/Root 1 0 R/Info 14 0 R>>\nstartxref\n{x}\n%%EOF\n", all.len() + 1);
+    let kinds = |s: &mut Session| s.hidden_data().unwrap().into_iter().map(|h| (h.kind, h.what)).collect::<Vec<_>>();
+    let open = || Session::from_bytes(b.clone().into_bytes()).unwrap();
+    let was = kinds(&mut open());
+    assert_eq!(was.len(), 8, "{was:?}");
+    let dir = tempfile::tempdir().unwrap();
+    for (k, _) in &was {
+        let mut s = open();
+        s.remove_hidden(&[*k]).unwrap();
+        let to = dir.path().join("out.pdf");
+        s.save(Some(&to), SaveKind::Compact).unwrap();
+        let mut s = Session::open(&to, None).ok().unwrap();
+        let left: Vec<_> = kinds(&mut s).into_iter().filter(|(k, _)| *k != HiddenKind::EarlierVersions).collect();
+        let want: Vec<_> = was.iter().filter(|w| w.0 != *k).cloned().collect();
+        assert_eq!(left, want, "taking out {k:?}");
+        let w = words(&s);
+        assert!(w.contains("Plain words") && w.contains("Unseen words") == (*k != HiddenKind::InvisibleText), "{k:?}: {w}");
+        assert!(*k != HiddenKind::Fields || w.contains("Ann"), "what was filled in stays to be read: {w}");
+        let on_page = s.fields().unwrap().iter().filter(|f| f.widgets.iter().all(|w| w.in_annots)).count();
+        assert_eq!(on_page, (*k != HiddenKind::Fields) as usize, "{k:?}");
+    }
+}
+
+/// Values no program has drawn yet are drawn when the form is made part of the page, and seen
+/// before that; hidden ones stay unseen.
+#[test]
+fn flattening_keeps_what_was_filled_in() {
+    let mut b = "%PDF-1.7\n".to_string();
+    let all = [
+        "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R 6 0 R 7 0 R 8 0 R]/NeedAppearances true/DA(/Helv 12 Tf 0 g)/DR<</Font<</Helv 4 0 R>>>>>>>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Annots[5 0 R 6 0 R 7 0 R 8 0 R]/Resources<<>>>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
+        "<</Type/Annot/Subtype/Widget/FT/Tx/T(name)/V(Ann)/Rect[40 700 240 720]/F 4/P 3 0 R>>",
+        "<</Type/Annot/Subtype/Widget/FT/Ch/Ff 131072/T(land)/Opt[(Norway)(Sweden)]/V(Sweden)/Rect[40 600 240 620]/F 4/P 3 0 R>>",
+        "<</Type/Annot/Subtype/Widget/FT/Tx/T(hidden)/V(Unseen)/Rect[40 500 240 520]/F 2/P 3 0 R>>",
+        "<</Type/Annot/Subtype/Widget/FT/Btn/T(agree)/V/Yes/AS/Yes/Rect[40 400 60 420]/F 4/P 3 0 R>>",
+    ];
+    let mut at = vec![];
+    for (i, o) in all.iter().enumerate() {
+        at.push(b.len());
+        b += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let x = b.len();
+    b += &format!("xref\n0 {}\n0000000000 65535 f \n", all.len() + 1);
+    for a in at { b += &format!("{a:010} 00000 n \n") }
+    b += &format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{x}\n%%EOF\n", all.len() + 1);
+    let mut s = Session::from_bytes(b.into_bytes()).unwrap();
+    // Ink in a field's box, at one pixel to the point.
+    let ink = |s: &Session, y: usize| {
+        let p = s.document().render(&axpdf_document::core::RenderRequest::page(0, 1.0), &axpdf_document::core::CancelToken::new()).unwrap();
+        let row = |r: usize| p.data[(r * p.width as usize + 42) * 4..(r * p.width as usize + 100) * 4].chunks(4).filter(|c| c[0] < 128).count();
+        (y..y + 18).map(row).sum::<usize>()
+    };
+    let rows = [842 - 719, 842 - 619, 842 - 419, 842 - 519];
+    let before = rows.map(|y| ink(&s, y));
+    s.apply(Op::FlattenForm { pages: None }).unwrap();
+    let after = rows.map(|y| ink(&s, y));
+    let w = words(&s);
+    assert!(w.contains("Ann") && w.contains("Sweden") && !w.contains("Unseen"), "{w}");
+    assert!(after[..3].iter().all(|n| *n > 5) && after[3] == 0, "after: {after:?}");
+    assert!(before[..3].iter().all(|n| *n > 5) && before[3] == 0, "before: {before:?}");
+}
