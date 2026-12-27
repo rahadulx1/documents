@@ -117,6 +117,7 @@ pub struct Main {
     /// Words the person said are right.
     pub spell_known: HashSet<String>,
     pub list: UniformListScrollHandle,
+    pub areas: crate::access::Areas,
     pub quitting: bool,
     /// All pages side by side instead of the page being read.
     pub grid: bool,
@@ -188,7 +189,7 @@ impl Main {
             let _ = wake.try_send(Box::new(|_, _, cx| cx.notify()));
         });
         let find_field = cx.new(|cx| Field::new(cx, "Find in document"));
-        let page_field = cx.new(|cx| Field::new(cx, ""));
+        let page_field = cx.new(|cx| Field::new(cx, "").named("Page number"));
         let note_field = cx.new(|cx| Field::new(cx, "Write a comment").multi());
         let replace_field = cx.new(|cx| Field::new(cx, "Replace with"));
         let subs = vec![
@@ -207,7 +208,7 @@ impl Main {
         window.on_window_should_close(cx, move |w, cx| this.update(cx, |m, cx| m.may_quit(w, cx)).unwrap_or(true));
         let settings = Settings::load();
         let colors = Colors::of(settings.mode, window);
-        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, task: None, diff: None, waiting: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
+        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), areas: crate::access::Areas::new(cx), quitting: false, grid: false, grid_width: px(900.), split: None, task: None, diff: None, waiting: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -774,10 +775,11 @@ impl Main {
     pub fn run(&mut self, c: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         if self.pad.is_some() {
             if c == Cmd::Escape { self.close_pad(window, cx) }
+            if matches!(c, Cmd::NextField | Cmd::PreviousField) { self.tab_within(&self.home(), c == Cmd::PreviousField, window, cx) }
             return;
         }
         if self.dialog.is_some() {
-            if matches!(c, Cmd::NextField | Cmd::PreviousField) { self.next_row(c == Cmd::PreviousField, window, cx) }
+            if matches!(c, Cmd::NextField | Cmd::PreviousField) { self.tab_within(&self.home(), c == Cmd::PreviousField, window, cx) }
             // Enter presses a dialog's main button. In its text fields the field does that itself.
             if c == Cmd::FinishShape { return self.press(0, window, cx) }
             if c == Cmd::Escape {
@@ -807,6 +809,10 @@ impl Main {
             return;
         }
         match c {
+            Cmd::NextArea | Cmd::PreviousArea => return self.next_area(c == Cmd::PreviousArea, window, cx),
+            Cmd::NextField | Cmd::PreviousField if self.next_control(c == Cmd::PreviousField, window, cx) => return,
+            // From a control, back to the page.
+            Cmd::Escape if !self.focus.is_focused(window) && self.card.is_none() && !self.find_field.read(cx).focus.is_focused(window) && !self.replace_field.read(cx).focus.is_focused(window) => return window.focus(&self.focus, cx),
             Cmd::Open => return self.ask_files("Open", true, window, cx, |m, f, w, cx| m.open_files(f, w, cx)),
             Cmd::Quit => {
                 if self.may_quit(window, cx) {
@@ -886,7 +892,7 @@ impl Main {
             Cmd::Find => self.open_find(window, cx),
             Cmd::FindNext => self.find_step(false, cx),
             Cmd::FindPrevious => self.find_step(true, cx),
-            Cmd::NextField | Cmd::PreviousField => self.next_field(c == Cmd::PreviousField, window, cx),
+            Cmd::NextField | Cmd::PreviousField => return self.next_field(c == Cmd::PreviousField, window, cx),
             Cmd::UseField => if !self.press_field(window, cx) { return self.run(Cmd::Next, window, cx) },
             Cmd::GoTo => {
                 let f = self.page_field.clone();
@@ -1084,6 +1090,8 @@ impl Render for Main {
         self.colors = c;
         cx.set_global(Current(c));
         div()
+            // While the keyboard is at no control, a screen reader is told it is at the page.
+            .id("window").role(Role::Group).aria_label("AxPDF")
             .key_context("Main")
             .track_focus(&self.focus)
             .size_full().relative().flex().flex_col()
@@ -1104,6 +1112,7 @@ impl Render for Main {
             .child(self.status_bar(c, cx))
             .children(self.toast.clone().map(|(t, bad, _)| div().absolute().bottom(px(44.)).left_0().right_0().flex().justify_center()
                 .child(div().px_4().py_2().max_w(px(560.)).rounded_lg().shadow_lg().bg(if bad { c.danger } else { c.text }).text_color(c.surface).child(t))))
+            .child(self.spoken())
             .children(self.pad_view(c, cx))
             .children(self.dialog_view(c, cx))
     }

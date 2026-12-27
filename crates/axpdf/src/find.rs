@@ -1,5 +1,6 @@
 //! Searching the document: results arrive page by page while the search runs.
 
+use crate::access::Control as _;
 use crate::app::Main;
 use crate::field::Event;
 use crate::theme::{Colors, icon};
@@ -235,18 +236,18 @@ impl Main {
             (_, None, true, _) => "Searching…".into(),
             _ => "Not found".into(),
         };
-        let toggle = |id: &'static str, name: &'static str, on: bool| div().id(id).px_2().py(px(2.)).rounded_sm().border_1().cursor_pointer().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.surface }).child(name);
-        let step = |id: &'static str, i: &'static str| div().id(id).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon(i, 14., c.text));
+        let toggle = |id: &'static str, name: &'static str, on: bool| div().id(id).switch(name, on, c).px_2().py(px(2.)).rounded_sm().border_1().cursor_pointer().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.surface }).child(name);
+        let step = |id: &'static str, i: &'static str, name: &'static str| div().id(id).button(name, c).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon(i, 14., c.text));
         Some(
             div().id("find").occlude().absolute().top_2().right(px(24.)).max_w(self.view.size.width - px(48.)).flex().flex_wrap().items_center().gap_2().p_2().rounded_lg().bg(c.surface).border_1().border_color(c.line).shadow_md()
                 .child(div().w(px(220.)).px_2().py_1().rounded_md().border_1().border_color(c.line).bg(c.field).child(self.find_field.clone()))
-                .child(div().min_w(px(70.)).text_color(c.muted).child(state))
-                .child(step("find-up", "chevron_up_16").on_click(cx.listener(|m, _, _, cx| m.find_step(true, cx))))
-                .child(step("find-down", "chevron_down_16").on_click(cx.listener(|m, _, _, cx| m.find_step(false, cx))))
+                .child(div().id("find-state").role(Role::Status).aria_label(state.clone()).min_w(px(70.)).text_color(c.muted).child(state))
+                .child(step("find-up", "chevron_up_16", "Previous match").on_click(cx.listener(|m, _, _, cx| m.find_step(true, cx))))
+                .child(step("find-down", "chevron_down_16", "Next match").on_click(cx.listener(|m, _, _, cx| m.find_step(false, cx))))
                 .child(toggle("case", "Match case", f.case).on_click(cx.listener(|m, _, _, cx| { if let Some(t) = m.tab_mut() { t.find.case = !t.find.case } m.search(cx) })))
                 .child(toggle("whole", "Whole words", f.whole).on_click(cx.listener(|m, _, _, cx| { if let Some(t) = m.tab_mut() { t.find.whole = !t.find.whole } m.search(cx) })))
                 .when(self.tabs.len() > 1, |d| d.child(toggle("all", "All open files", self.settings.find_all).on_click(cx.listener(|m, _, _, cx| { m.settings.find_all = !m.settings.find_all; m.settings.save(); m.search(cx) }))))
-                .child(step("find-close", "dismiss_16").on_click(cx.listener(|m, _, w, cx| m.close_find(w, cx))))
+                .child(step("find-close", "dismiss_16", "Close search").on_click(cx.listener(|m, _, w, cx| m.close_find(w, cx))))
                 .when(self.replacing, |d| d.child(div().w_full().flex().flex_wrap().items_center().gap_2()
                     .child(div().w(px(220.)).px_2().py_1().rounded_md().border_1().border_color(c.line).bg(c.field).child(self.replace_field.clone()))
                     .child(toggle("replace-one", "Replace", false).on_click(cx.listener(|m, _, _, cx| m.replace_hits(false, cx))))

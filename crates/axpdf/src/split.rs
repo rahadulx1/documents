@@ -1,6 +1,7 @@
 //! A second view beside the page being read, of the same document or another open one; and moving
 //! pages from one open document to another.
 
+use crate::access::Control as _;
 use crate::app::Main;
 use crate::layout::{Fit, Layout, Spread};
 use crate::theme::{Colors, icon};
@@ -56,9 +57,9 @@ impl Main {
             div().flex_1().min_w_0().h_full().flex().flex_col().border_r_1().border_color(c.line)
                 .child(div().h(px(28.)).flex_none().flex().items_center().gap_2().px_3().bg(c.surface).border_b_1().border_color(c.line)
                     .child(div().flex_1().truncate().child(name))
-                    .child(div().id("split-here").px_2().rounded_md().cursor_pointer().hover(|s| s.bg(c.hover)).text_color(c.muted).child("Show current document")
+                    .child(div().id("split-here").button("Show current document", c).px_2().rounded_md().cursor_pointer().hover(|s| s.bg(c.hover)).text_color(c.muted).child("Show current document")
                         .on_click(cx.listener(|m, _, _, cx| { m.split = None; m.toggle_split(); cx.notify() })))
-                    .child(div().id("split-close").p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon("dismiss_16", 12., c.muted))
+                    .child(div().id("split-close").button("Close the second view", c).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon("dismiss_16", 12., c.muted))
                         .on_click(cx.listener(|m, _, _, cx| { m.split = None; cx.notify() }))))
                 .child(div().id("split").flex_1().min_h_0().relative().overflow_hidden().bg(c.canvas)
                     .on_scroll(cx.listener(|m, e: &ScrollEvent, _, cx| {

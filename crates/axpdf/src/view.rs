@@ -1,5 +1,6 @@
 //! The page view: drawing pages and what lies over them, and the pointer.
 
+use crate::access::Control as _;
 use crate::app::{Main, State};
 use crate::commands::{Cmd, Run, Tool};
 use crate::layout::{Fit, GAP};
@@ -71,6 +72,8 @@ impl Main {
             State::Ready => {}
         }
         let this = cx.entity();
+        let words = self.page_words(window);
+        let name = format!("{}, page {} of {}", t.name, t.page() + 1, t.layout.pages());
         let at = self.page_point(window.mouse_position()).filter(|(p, q)| self.on_page(*p, *q));
         let cursor = match (self.tool, &self.drag) {
             (_, Some(Drag::Pan { .. })) => CursorStyle::ClosedHand,
@@ -88,7 +91,11 @@ impl Main {
             _ => CursorStyle::Crosshair,
         };
         div()
-            .id("pages").flex_1().min_w_0().h_full().relative().overflow_hidden().bg(c.canvas).cursor(cursor)
+            .id("pages").role(Role::Document).aria_active_descendant().aria_label(name).a11y_synthetic_children(move |b| for (k, n) in words {
+                let id = b.synthetic_node_id(k);
+                b.push_child(id, n);
+            })
+            .flex_1().min_w_0().h_full().relative().overflow_hidden().bg(c.canvas).cursor(cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::down))
             .on_mouse_down(MouseButton::Middle, cx.listener(|m, e: &MouseDownEvent, _, cx| { m.start_pan(e.position); cx.notify() }))
             .on_mouse_move(cx.listener(Self::moved))
@@ -413,24 +420,24 @@ impl Main {
             let path = r.path.clone();
             let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
             let dir = path.parent().map_or(String::new(), |d| d.display().to_string());
-            div().id(("recent", i)).flex().items_center().gap_3().px_3().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(c.hover))
+            div().id(("recent", i)).button(SharedString::from(format!("{name}, in {dir}")), c).flex().items_center().gap_3().px_3().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(c.hover))
                 .child(icon("document_text_32", 24., c.brand))
                 .child(div().flex_1().min_w_0().child(div().truncate().child(name)).child(div().truncate().text_color(c.muted).text_size(px(11.)).child(dir)))
                 .on_click(cx.listener(move |m, _, w, cx| m.open_files(vec![path.clone()], w, cx)))
         });
         div().flex_1().flex().flex_col().items_center().pt(px(72.)).gap_4().bg(c.surface)
             .child(div().text_size(px(26.)).font_weight(FontWeight::SEMIBOLD).child("AxPDF"))
-            .child(div().id("open").px_5().py_2().rounded_md().bg(c.brand).text_color(c.on_brand).cursor_pointer().child("Open a PDF")
+            .child(div().id("open").button("Open a PDF", c).px_5().py_2().rounded_md().bg(c.brand).text_color(c.on_brand).cursor_pointer().child("Open a PDF")
                 .on_click(cx.listener(|m, _, w, cx| m.run(Cmd::Open, w, cx))))
             .child(div().text_color(c.muted).child("or drop files here"))
             .when(!self.settings.recent.is_empty(), |d| d.child(div().w(px(520.)).pt_4().child(div().px_3().pb_1().text_color(c.muted).child("Recent")).children(recent)))
             .into_any_element()
     }
 
-    pub fn status_bar(&self, c: Colors, cx: &mut Context<Self>) -> Div {
-        let b = |id: &'static str, i: &'static str, cmd: Cmd| div().id(id).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon(i, 14., c.text))
+    pub fn status_bar(&self, c: Colors, cx: &mut Context<Self>) -> Stateful<Div> {
+        let b = |id: &'static str, i: &'static str, cmd: Cmd| div().id(id).button(crate::commands::name_of(cmd), c).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon(i, 14., c.text))
             .on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(cmd)), cx));
-        let bar = div().h(px(28.)).flex_none().flex().items_center().gap_2().px_2().border_t_1().border_color(c.line).bg(c.surface);
+        let bar = div().id("status").role(Role::Group).aria_label("Status bar").track_focus(&self.areas.status).h(px(28.)).flex_none().flex().items_center().gap_2().px_2().border_t_1().border_color(c.line).bg(c.surface);
         let task = self.task_view(c, cx);
         let Some(t) = self.tab().filter(|t| t.snap.is_some()) else { return bar.children(task) };
         let typing = self.page_field.read(cx).focus.clone();
@@ -445,9 +452,9 @@ impl Main {
             .children(task)
             .children(self.signed_chip(c, cx))
             .child(b("out", "subtract_12", Cmd::ZoomOut))
-            .child(div().id("percent").w(px(46.)).text_center().cursor_pointer().child(format!("{:.0}%", t.zoom * 75.0)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(Cmd::ActualSize)), cx)))
+            .child(div().id("percent").button(SharedString::from(format!("Zoom {:.0}%, to actual size", t.zoom * 75.0)), c).w(px(46.)).text_center().cursor_pointer().child(format!("{:.0}%", t.zoom * 75.0)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(Cmd::ActualSize)), cx)))
             .child(b("in", "add_16", Cmd::ZoomIn))
-            .child(div().id("fit").px_2().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(if t.fit == Fit::Width { "Fit page" } else { "Fit width" })
+            .child(div().id("fit").button(if t.fit == Fit::Width { "Fit page" } else { "Fit width" }, c).px_2().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(if t.fit == Fit::Width { "Fit page" } else { "Fit width" })
                 .on_click({ let w_ = t.fit == Fit::Width; move |_, w, cx| w.dispatch_action(Box::new(Run(if w_ { Cmd::FitPage } else { Cmd::FitWidth })), cx) }))
     }
 }

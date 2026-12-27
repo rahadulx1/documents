@@ -51,8 +51,10 @@ AxPDF. On most Mac keyboards the F keys need fn held down too.
 | Full screen | F11 | F11 |
 | Keyboard shortcuts | F1 | F1 |
 | Cancel | Esc | Esc |
-| Next form field | Tab | Tab |
-| Previous form field | Shift+Tab | ⇧Tab |
+| Next form field or control | Tab | Tab |
+| Previous form field or control | Shift+Tab | ⇧Tab |
+| To the ribbon, the side panel, the status bar, and back to the page | F6 | F6 |
+| The same, the other way round | Shift+F6 | ⇧F6 |
 | Tick or open the form field, or next page | Space | Space |
 | Finish the shape being measured | Enter | Enter |
 | Next difference | F8 | F8 |

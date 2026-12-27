@@ -53,6 +53,8 @@ Tick each one; note any that behaves otherwise.
 
 **Keys**
 - [ ] Every shortcut in [shortcuts.md](shortcuts.md).
+- [ ] F6 goes round the page, ribbon, side panel and status bar; Tab and Enter press the controls there.
+- [ ] With Narrator on, the steps "By hand" in [testing-accessibility.md](testing-accessibility.md).
 
 ## 4. Tell us
 

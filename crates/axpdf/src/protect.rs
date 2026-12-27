@@ -1,5 +1,6 @@
 //! Redaction, hidden data, passwords and signatures in the window.
 
+use crate::access::Control as _;
 use crate::app::Main;
 use crate::commands::{Cmd, Tool};
 use crate::dialog::{Dialog, Said};
@@ -30,6 +31,7 @@ pub struct Pad {
     shown: Option<Arc<RenderImage>>,
     keep: bool,
     wrong: Option<String>,
+    pub focus: FocusHandle,
     _sub: Subscription,
 }
 
@@ -323,7 +325,9 @@ impl Main {
         let author = self.settings.author.clone();
         let name = cx.new(|cx| { let mut f = crate::field::Field::new(cx, "Your name"); f.set(author, cx); f });
         let sub = cx.subscribe(&name, |m, _, _, cx| m.show_typed(cx));
-        self.pad = Some(Pad { way: 0, strokes: vec![], drawing: false, area: Bounds::default(), name, font: 0, picture: None, shown: None, keep: true, wrong: None, _sub: sub });
+        self.pad = Some(Pad { way: 0, strokes: vec![], drawing: false, area: Bounds::default(), name, font: 0, picture: None, shown: None, keep: true, wrong: None, focus: cx.focus_handle(), _sub: sub });
+        let home = self.home();
+        window.focus(&home, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -365,9 +369,9 @@ impl Main {
     pub fn pad_view(&self, c: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.pad.as_ref()?;
         let this = cx.entity();
-        let button = |id: &'static str, name: &'static str, main: bool| div().id(id).px_4().py_1().rounded_md().cursor_pointer().border_1()
+        let button = |id: &'static str, name: &'static str, main: bool| div().id(id).button(name, c).px_4().py_1().rounded_md().cursor_pointer().border_1()
             .map(|d| if main { d.bg(c.brand).border_color(c.brand).text_color(c.on_brand) } else { d.bg(c.field).border_color(c.line).hover(|s| s.bg(c.hover)) }).child(name);
-        let pick = |id: usize, name: &'static str, on: bool| div().id(("pad-way", id)).px_2().py_1().rounded_md().border_1().cursor_pointer().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.field }).child(name);
+        let pick = |id: usize, name: &'static str, on: bool| div().id(("pad-way", id)).one_of(name, on, c).px_2().py_1().rounded_md().border_1().cursor_pointer().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.field }).child(name);
         let ways = ["Draw", "Type", "Picture"].into_iter().enumerate().map(|(i, n)| pick(i, n, p.way == i).on_click(cx.listener(move |m, _, w, cx| {
             if let Some(p) = m.pad.as_mut() { (p.way, p.picture, p.shown, p.wrong) = (i, None, None, None) }
             if i == 1 {
@@ -404,13 +408,13 @@ impl Main {
         let fonts = (p.way == 1).then(|| div().flex().flex_wrap().gap_1().children(hands().iter().enumerate().map(|(i, (n, _))| pick(10 + i, n, p.font == i).on_click(cx.listener(move |m, _, _, cx| { if let Some(p) = m.pad.as_mut() { p.font = i } m.show_typed(cx) }))).collect::<Vec<_>>()));
         let keep = p.keep;
         Some(div().id("pad-back").occlude().absolute().inset_0().bg(c.shade).flex().items_center().justify_center()
-            .child(div().p_5().rounded_lg().bg(c.surface).border_1().border_color(c.line).shadow_lg().flex().flex_col().gap_3()
+            .child(div().id("pad-box").role(Role::Dialog).aria_label("Your signature").track_focus(&p.focus).p_5().rounded_lg().bg(c.surface).border_1().border_color(c.line).shadow_lg().flex().flex_col().gap_3()
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Your signature"))
                 .child(div().flex().gap_1().children(ways))
                 .children((p.way == 1).then(|| div().px_2().py_1().rounded_md().border_1().border_color(c.line).bg(c.field).child(p.name.clone())))
                 .children(fonts)
                 .child(sheet)
-                .child(div().id("pad-keep").flex().items_center().gap_2().cursor_pointer()
+                .child(div().id("pad-keep").tick("Keep it on this computer for next time", keep, c).flex().items_center().gap_2().cursor_pointer()
                     .child(div().size(px(16.)).rounded_sm().border_1().border_color(if keep { c.brand } else { c.muted }).bg(if keep { c.brand } else { c.field }).flex().items_center().justify_center().when(keep, |d| d.child(crate::theme::icon("checkmark_16", 12., c.on_brand))))
                     .child("Keep it on this computer for next time").on_click(cx.listener(|m, _, _, cx| if let Some(p) = m.pad.as_mut() { p.keep = !p.keep; cx.notify() })))
                 .child(div().w(px(PAD.0)).text_color(c.muted).child("This puts your signature on the page as ink would. To prove who signed and that nothing changed since, use Sign with certificate."))
@@ -604,7 +608,7 @@ impl Main {
         let bad = told.iter().any(|t| t.verdict == Verdict::Bad);
         let good = told.iter().all(|t| t.verdict == Verdict::Good);
         let (word, color) = if bad { ("Signature not valid", c.danger) } else if good { ("Signed, valid", c.brand) } else { ("Signed, not confirmed", c.muted) };
-        Some(div().id("signed").px_2().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).flex().items_center().gap_1().text_color(color).child(crate::theme::icon("signature_32", 14., color)).child(word)
+        Some(div().id("signed").button(word, c).px_2().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).flex().items_center().gap_1().text_color(color).child(crate::theme::icon("signature_32", 14., color)).child(word)
             .on_click(cx.listener(|m, _, w, cx| m.run(Cmd::CheckSignatures, w, cx))).into_any_element())
     }
 

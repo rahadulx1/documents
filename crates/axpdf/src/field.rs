@@ -62,6 +62,8 @@ pub struct Field {
     pub focus: FocusHandle,
     text: String,
     hint: SharedString,
+    /// What a screen reader calls it.
+    name: SharedString,
     sel: Range<usize>,
     reversed: bool,
     marked: Option<Range<usize>>,
@@ -83,7 +85,12 @@ const DOT: &str = "•";
 
 impl Field {
     pub fn new(cx: &mut Context<Self>, hint: impl Into<SharedString>) -> Self {
-        Self { focus: cx.focus_handle(), text: String::new(), hint: hint.into(), sel: 0..0, reversed: false, marked: None, lines: vec![], bounds: None, dragging: false, multi: false, secret: false, past: vec![], future: vec![], size: None, color: None }
+        let hint = hint.into();
+        Self { focus: cx.focus_handle().tab_stop(true), text: String::new(), name: hint.clone(), hint, sel: 0..0, reversed: false, marked: None, lines: vec![], bounds: None, dragging: false, multi: false, secret: false, past: vec![], future: vec![], size: None, color: None }
+    }
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = name.into();
+        self
     }
     pub fn multi(mut self) -> Self {
         self.multi = true;
@@ -311,7 +318,13 @@ impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lh = Self::line_height(window);
         let this = cx.entity();
+        // Its lines and the caret's place, for a screen reader to follow the typing.
+        let words = (window.is_a11y_active() && !self.secret).then(|| (self.text.clone(), if self.reversed { (self.sel.end, self.sel.start) } else { (self.sel.start, self.sel.end) }));
         div()
+            .id(("field", cx.entity_id()))
+            .role(if self.secret { Role::PasswordInput } else if self.multi { Role::MultilineTextInput } else { Role::TextInput })
+            .aria_label(self.name.clone())
+            .a11y_synthetic_children(move |b| if let Some((text, sel)) = words { spoken(b, &text, sel) })
             .key_context("Field")
             .track_focus(&self.focus)
             .w_full()
@@ -358,6 +371,33 @@ impl Render for Field {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|f, _, _, _| f.dragging = false))
             .child(FieldText { field: this, min_h: lh })
     }
+}
+
+/// `text` as lines under a field's node, with what is selected from `sel.0` to `sel.1`.
+fn spoken(b: &mut A11ySubtreeBuilder, text: &str, sel: (usize, usize)) {
+    let (mut at, mut place) = (0, [None; 2]);
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if lines.last().is_none_or(|l| l.ends_with('\n')) {
+        lines.push("");
+    }
+    for (i, line) in lines.iter().enumerate() {
+        let id = b.synthetic_node_id(i);
+        let mut run = accesskit::Node::new(Role::TextRun);
+        run.set_value(*line);
+        run.set_character_lengths(line.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>());
+        b.push_child(id, run);
+        for (p, s) in place.iter_mut().zip([sel.0, sel.1]) {
+            // A place at a line's end belongs to the next line, except at the very end.
+            if s >= at && (s < at + line.len() || i + 1 == lines.len()) && p.is_none() {
+                *p = Some(accesskit::TextPosition { node: id, character_index: line[..s - at].chars().count() });
+            }
+        }
+        at += line.len();
+    }
+    if let [Some(anchor), Some(focus)] = place {
+        b.parent_node().set_text_selection(accesskit::TextSelection { anchor, focus });
+    }
+    b.parent_node().set_value(text);
 }
 
 /// Lays the text out at the width it's given and grows as tall as it needs.

@@ -164,6 +164,8 @@ pub enum Cmd {
     Escape,
     NextField,
     PreviousField,
+    NextArea,
+    PreviousArea,
     UseField,
     HighlightFields,
     ClearForm,
@@ -266,6 +268,8 @@ pub const KEYS: &[(&str, Cmd)] = &[
     ("escape", Cmd::Escape),
     ("tab", Cmd::NextField),
     ("shift-tab", Cmd::PreviousField),
+    ("f6", Cmd::NextArea),
+    ("shift-f6", Cmd::PreviousArea),
     ("space", Cmd::UseField),
     ("enter", Cmd::FinishShape),
     ("f8", Cmd::NextDifference),
@@ -278,7 +282,14 @@ pub fn bind(cx: &mut App) {
     let keys = KEYS.iter().map(|(k, c)| {
         let plain = !k.contains("secondary-") && !k.contains("ctrl-") && !k.starts_with('f') && !matches!(c, Cmd::Escape | Cmd::NextField | Cmd::PreviousField);
         let shared = matches!(c, Cmd::Undo | Cmd::Redo | Cmd::Copy | Cmd::Cut | Cmd::Paste | Cmd::SelectAll | Cmd::RotateLeft | Cmd::RotateRight);
-        key(k, Run(*c), if plain || shared { "Main && !Field && !Options" } else { "Main" }, cx)
+        // Those that press a control, or move in a list, are the control's or the list's.
+        let context = match *k {
+            "space" | "enter" => "Main && !Field && !Options && !Rows && !Control",
+            "home" | "end" | "left" | "right" => "Main && !Field && !Options && !Rows",
+            _ if plain || shared => "Main && !Field && !Options",
+            _ => "Main",
+        };
+        key(k, Run(*c), context, cx)
     }).collect::<Vec<_>>();
     cx.bind_keys(keys);
 }
@@ -357,7 +368,7 @@ pub fn name_of(c: Cmd) -> &'static str {
         Cmd::ZoomIn => "Zoom in", Cmd::ZoomOut => "Zoom out", Cmd::ActualSize => "Actual size", Cmd::FitPage => "Fit page", Cmd::FitWidth => "Fit width",
         Cmd::Sidebar => "Sidebar", Cmd::NextTab => "Next document", Cmd::PreviousTab => "Previous document", Cmd::Properties => "Document properties",
         Cmd::AddBookmark => "Add bookmark", Cmd::RotateLeft => "Turn page left", Cmd::RotateRight => "Turn page right",
-        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "Keyboard shortcuts", Cmd::Escape => "Cancel", Cmd::NextField => "Next form field", Cmd::PreviousField => "Previous form field", Cmd::UseField => "Tick or open the form field, or next page",
+        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "Keyboard shortcuts", Cmd::Escape => "Cancel", Cmd::NextField => "Next form field or control", Cmd::PreviousField => "Previous form field or control", Cmd::NextArea => "To the ribbon, the side panel, the status bar, and back to the page", Cmd::PreviousArea => "The same, the other way round", Cmd::UseField => "Tick or open the form field, or next page",
         Cmd::FinishShape => "Finish the shape being measured", Cmd::NextDifference => "Next difference", Cmd::PreviousDifference => "Previous difference",
         _ => "",
     }

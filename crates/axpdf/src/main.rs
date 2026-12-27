@@ -1,6 +1,7 @@
 //! AxPDF: a fast PDF reader and editor.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod access;
 mod app;
 mod commands;
 mod compare;

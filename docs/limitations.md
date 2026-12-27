@@ -43,3 +43,8 @@ Everything known that is missing or works differently than you might expect.
 ## Installing
 
 - The apps aren't signed with a paid certificate, so Windows and macOS warn the first time. The README says how to go on.
+
+## Without a mouse, and with a screen reader
+
+- Choosing several pages in the page list, drawing, and dragging objects need a mouse. Dialogs that take page numbers do the same for pages.
+- A screen reader is told the lines of the pages shown, not their headings, tables or links.

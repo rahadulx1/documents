@@ -172,7 +172,7 @@ impl Main {
         // A choice is stored by its value but read by its words.
         let was = f.options.iter().find(|o| o.0 == was).map_or(was, |o| o.1.clone());
         let e = cx.new(|cx| {
-            let mut e = Field::new(cx, "");
+            let mut e = Field::new(cx, "").named(f.label.clone().unwrap_or_else(|| f.name.clone()));
             if multi { e = e.multi() }
             if secret { e = e.secret() }
             e.set(was.clone(), cx);
@@ -240,10 +240,10 @@ impl Main {
     /// Go to the next field, or the one before, starting to type if it takes words.
     pub fn next_field(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_filling(window, cx);
-        let Some(all) = self.fields() else { return };
+        let all = self.fields().unwrap_or_default();
         let order = tab_order(&all);
         if order.is_empty() {
-            return;
+            return if back { window.focus_prev(cx) } else { window.focus_next(cx) };
         }
         let here = self.tab().map_or(0, |t| t.page());
         let now = self.tab().and_then(|t| t.form.at).and_then(|(i, _)| order.iter().position(|o| o.0 == i));
@@ -320,16 +320,16 @@ impl Main {
             let rows = k.field.options.iter().enumerate().map(|(i, (value, shown))| {
                 let on = k.picked.contains(value);
                 let value = value.clone();
-                div().id(("option", i)).flex().items_center().gap_2().h(px(26.)).flex_none().px_2().rounded_sm().cursor_pointer()
+                div().id(("option", i)).role(Role::ListBoxOption).aria_label(shown.clone()).aria_selected(on).aria_position_in_set(i + 1).when(i == k.on, |d| d.aria_active_descendant()).flex().items_center().gap_2().h(px(26.)).flex_none().px_2().rounded_sm().cursor_pointer()
                     .bg(if i == k.on { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover))
                     .child(div().w(px(14.)).when(on, |d| d.child(icon("checkmark_16", 14., c.brand)))).child(shown.clone())
                     .on_click(cx.listener(move |m, _, w, cx| m.pick_option(value.clone(), w, cx)))
             }).collect::<Vec<_>>();
-            div().id("options").occlude().absolute().left(px(x as f32)).top(px(top as f32)).min_w(px(w.max(140.0) as f32)).max_h(px(260.)).p_1().rounded_md().bg(c.surface).border_1().border_color(c.line).shadow_lg()
+            div().id("options").role(Role::ListBox).aria_label(k.field.label.clone().unwrap_or_else(|| k.field.name.clone())).occlude().absolute().left(px(x as f32)).top(px(top as f32)).min_w(px(w.max(140.0) as f32)).max_h(px(260.)).p_1().rounded_md().bg(c.surface).border_1().border_color(c.line).shadow_lg()
                 .track_focus(&k.focus).key_context("Options").flex().flex_col()
                 .on_key_down(cx.listener(|m, e: &KeyDownEvent, w, cx| m.option_key(&e.keystroke.key, w, cx)))
                 .child(div().id("option-rows").flex_1().min_h_0().overflow_y_scroll().children(rows))
-                .when(several, |d| d.child(div().id("options-done").mt_1().py_1().text_center().rounded_md().bg(c.brand).text_color(c.on_brand).cursor_pointer().child("Done").on_click(cx.listener(|m, _, w, cx| m.keep_filling(w, cx)))))
+                .when(several, |d| d.child(div().id("options-done").role(Role::Button).aria_label("Done").mt_1().py_1().text_center().rounded_md().bg(c.brand).text_color(c.on_brand).cursor_pointer().child("Done").on_click(cx.listener(|m, _, w, cx| m.keep_filling(w, cx)))))
         });
         Some(div().absolute().inset_0().children(typed).children(list).into_any_element())
     }

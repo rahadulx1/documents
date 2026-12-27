@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 axpdf_document = { path = "../axpdf_document" }
 gpui = { package = "gpui-pre", version = "0.3.12" }
+accesskit = "0.25"
 gpui_platform = { package = "gpui-pre-platform", version = "0.3.12", features = ["font-kit"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 smallvec = "1"

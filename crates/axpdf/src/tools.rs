@@ -1,6 +1,7 @@
 //! The comment tools: marking text, drawing, notes and text boxes; picking, moving and deleting
 //! what is there.
 
+use crate::access::Control as _;
 use crate::app::Main;
 use crate::commands::{Cmd, Tool};
 use axpdf_document::core::measure::AnnotStatus;
@@ -525,7 +526,7 @@ impl Main {
             (px(x.clamp(4.0, (v.0 - 300.0).max(4.0)) as f32), px(y.clamp(4.0, (v.1 - 160.0).max(4.0)) as f32))
         };
         let button = |id: &'static str, name: &'static str, main: bool| {
-            div().id(id).px_3().py(px(3.)).rounded_md().cursor_pointer().border_1()
+            div().id(id).button(name, c).px_3().py(px(3.)).rounded_md().cursor_pointer().border_1()
                 .map(|d| if main { d.bg(c.brand).border_color(c.brand).text_color(c.on_brand) } else { d.bg(c.field).border_color(c.line).hover(|s| s.bg(c.hover)) })
                 .child(name)
         };
@@ -545,7 +546,7 @@ impl Main {
         let (replies, status) = t.facts.get(&page).map_or((vec![], None), |f| (replies_to(index, &f.annots).into_iter().cloned().collect(), status_of(&k.annot, &f.annots)));
         let verdicts = [("Open", AnnotStatus::None), ("Accepted", AnnotStatus::Accepted), ("Rejected", AnnotStatus::Rejected), ("Completed", AnnotStatus::Completed)].map(|(name, s)| {
             let on = status.as_deref().unwrap_or("Open") == name;
-            div().id(name).px_2().rounded_md().cursor_pointer().text_size(px(11.)).border_1().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.field }).child(name)
+            div().id(name).one_of(name, on, c).px_2().rounded_md().cursor_pointer().text_size(px(11.)).border_1().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.field }).child(name)
                 .on_click(cx.listener(move |m, _, _, cx| if !on { m.set_status(page, index, s, cx) }))
         });
         Some(

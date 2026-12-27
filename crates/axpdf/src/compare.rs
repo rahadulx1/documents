@@ -1,6 +1,7 @@
 //! Two documents compared: the differences listed at the side, coloured on both, and the older
 //! one shown beside the newer.
 
+use crate::access::{Control as _, List};
 use crate::app::Main;
 use crate::commands::{Cmd, Panel, Run};
 use crate::dialog::{Dialog, Said};
@@ -140,7 +141,7 @@ impl Main {
         }, cx);
     }
 
-    fn show_difference(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_difference(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = &mut self.diff else { return };
         let Some(x) = d.found.list.get(i) else { return };
         d.at = Some(i);
@@ -176,21 +177,23 @@ impl Main {
     pub fn differences(&mut self, c: Colors, cx: &mut Context<Self>) -> AnyElement {
         let Some(d) = self.comparing() else { return div().px_3().py_2().text_color(c.muted).child("Nothing is being compared.").into_any_element() };
         let (n, at) = (d.found.list.len(), d.at);
-        let button = |id: &'static str, cmd| div().id(id).px_2().rounded_md().border_1().border_color(c.line).cursor_pointer().hover(|s| s.bg(c.hover)).child(id).on_click(move |_, w: &mut Window, cx: &mut App| w.dispatch_action(Box::new(Run(cmd)), cx));
+        let button = |id: &'static str, cmd| div().id(id).button(id, c).px_2().rounded_md().border_1().border_color(c.line).cursor_pointer().hover(|s| s.bg(c.hover)).child(id).on_click(move |_, w: &mut Window, cx: &mut App| w.dispatch_action(Box::new(Run(cmd)), cx));
         let head = div().px_3().pb_2().flex().flex_col().gap_2()
             .child(div().text_color(c.muted).child(match at { Some(i) => format!("{} of {n}", i + 1), None => format!("{n} found") }))
             .child(div().flex().flex_wrap().gap_1().child(button("Previous", Cmd::PreviousDifference)).child(button("Next", Cmd::NextDifference)).child(button("Save list", Cmd::SaveDifferences)).child(button("Done", Cmd::EndCompare)));
-        let list = uniform_list("differences", n, cx.processor(move |m, range: std::ops::Range<usize>, _, cx| {
+        let list = uniform_list("differences", n, cx.processor(move |m, range: std::ops::Range<usize>, w, cx| {
             let Some(d) = m.comparing() else { return vec![] };
             range.filter_map(|i| {
                 let x = d.found.list.get(i)?;
                 let (kind, what) = told(x);
-                Some(div().id(("difference", i)).w_full().h(px(48.)).px_3().py_1().flex().gap_2().cursor_pointer().bg(if d.at == Some(i) { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover))
+                let name = format!("{what}, {kind}, page {}", x.page() + 1);
+                let d = div().id(("difference", i)).w_full().h(px(48.)).px_3().py_1().flex().gap_2().cursor_pointer().bg(if d.at == Some(i) { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover))
                     .child(div().w(px(4.)).h_full().flex_none().rounded_full().bg(rgb(color(x.kind))))
-                    .child(div().flex_1().min_w_0().child(div().truncate().child(what)).child(div().text_color(c.muted).text_size(px(11.)).child(format!("{kind}, page {}", x.page() + 1))))
-                    .on_click(cx.listener(move |m, _, w, cx| m.show_difference(i, w, cx))))
+                    .child(div().flex_1().min_w_0().child(div().truncate().child(what)).child(div().text_color(c.muted).text_size(px(11.)).child(format!("{kind}, page {}", x.page() + 1))));
+                Some(m.row(List::Differences, i, n, name, d, c, w, cx))
             }).collect()
         })).size_full();
+        let list = self.rows(List::Differences, "Differences", n, list, cx);
         div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(list)).into_any_element()
     }
 }

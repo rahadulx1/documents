@@ -1,6 +1,7 @@
 //! Long work on a thread of its own, with how far it is and a way to stop it in the status bar.
 //! The document's own thread stays free, so reading goes on meanwhile.
 
+use crate::access::Control as _;
 use crate::app::{Main, guarded};
 use crate::theme::Colors;
 use axpdf_document::core::{CancelToken, Result as Done};
@@ -112,9 +113,9 @@ impl Main {
         let stopping = t.cancel.is_cancelled();
         let words = if stopping { "Stopping…".to_string() } else if total > 0 { format!("{}: {done} of {total}", t.doing) } else if done > 0 { format!("{}: {done}", t.doing) } else { format!("{}…", t.doing) };
         Some(
-            div().flex().items_center().gap_2().px_2().child(words)
+            div().id("task").role(Role::ProgressIndicator).aria_label(words.clone()).flex().items_center().gap_2().px_2().child(words)
                 .when(total > 0, |d| d.child(div().w(px(120.)).h(px(5.)).rounded_full().bg(c.press).child(div().h_full().rounded_full().bg(c.brand).w(relative((done as f32 / total as f32).min(1.0))))))
-                .when(!stopping, |d| d.child(div().id("task-cancel").px_2().rounded_sm().border_1().border_color(c.line).cursor_pointer().hover(|s| s.bg(c.hover)).child("Cancel")
+                .when(!stopping, |d| d.child(div().id("task-cancel").button(SharedString::from(format!("Cancel {}", t.doing.to_lowercase())), c).px_2().rounded_sm().border_1().border_color(c.line).cursor_pointer().hover(|s| s.bg(c.hover)).child("Cancel")
                     .on_click(cx.listener(|m, _, _, cx| { if let Some(t) = &m.task { t.cancel.cancel() } cx.notify() }))))
                 .into_any_element(),
         )

@@ -6,6 +6,8 @@
 - Marking a selection for redaction in a very long document no longer holds the window up.
 - Stopping text recognition works at once, also the first time, while macOS is still preparing it.
 - The window opens inside small screens. Its title and the page controls could be cut off.
+- Everything can be used without a mouse: F6 goes from the page to the ribbon, the side panel and the status bar, Tab through their controls, the arrow keys through long lists, and Escape back to the page.
+- VoiceOver and Narrator are told the name and state of every control, and the words of the pages shown.
 - Two kinds of damaged document no longer keep AxPDF busy for ever: a font with an endless table when drawn, and text placed nowhere when saved for Word.
 - Windows: a .zip to use without installing.
 

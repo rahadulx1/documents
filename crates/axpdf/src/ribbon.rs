@@ -1,6 +1,7 @@
 //! The ribbon: tabs of groups of buttons, all plain data. A button is only listed when what it
 //! does works.
 
+use crate::access::Control as _;
 use crate::app::Main;
 use crate::commands::{Cmd, Panel, Run, Tool, keys_of};
 use crate::edit::Part;
@@ -80,6 +81,13 @@ const TABS: &[(&str, &[Group])] = &[
 
 const PALETTE: &[[f64; 3]] = &[[0.86, 0.15, 0.15], [0.93, 0.45, 0.05], [1.0, 0.85, 0.2], [0.13, 0.59, 0.28], [0.1, 0.4, 0.85], [0.5, 0.2, 0.7], [0.1, 0.1, 0.1]];
 
+const COLORS: [&str; 7] = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Black"];
+
+/// Whether a command is on or off, rather than done once.
+fn switches(c: Cmd) -> bool {
+    matches!(c, Cmd::DarkPages | Cmd::Theme(_) | Cmd::Sidebar | Cmd::SplitView | Cmd::Organise | Cmd::HighlightFields | Cmd::Use(_) | Cmd::Show(_) | Cmd::Spread(_) | Cmd::FitWidth | Cmd::FitPage | Cmd::ChooseStamp | Cmd::PlaceSignature | Cmd::Bold | Cmd::Italic | Cmd::AlignLeft | Cmd::AlignCenter | Cmd::AlignRight)
+}
+
 struct Tip(SharedString, Option<String>);
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -131,7 +139,7 @@ impl Main {
     pub fn ribbon_view(&self, c: Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = TABS.iter().enumerate().map(|(i, (name, _))| {
             let on = i == self.ribbon;
-            div().id(*name).px_3().py_1().cursor_pointer().border_b_2().border_color(if on { c.brand } else { c.surface }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).hover(|s| s.bg(c.hover)).child(*name)
+            div().id(*name).control(Role::Tab, *name, c).aria_selected(on).px_3().py_1().cursor_pointer().border_b_2().border_color(if on { c.brand } else { c.surface }).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).hover(|s| s.bg(c.hover)).child(*name)
                 .on_click(cx.listener(move |m, _, _, cx| { m.ribbon = i; cx.notify() }))
         }).collect::<Vec<_>>();
         let (name, groups) = TABS[self.ribbon.min(TABS.len() - 1)];
@@ -143,17 +151,21 @@ impl Main {
             let buttons = items.iter().map(|Item(label, pic, cmd)| {
                 let (can, on) = self.state(*cmd);
                 let cmd = *cmd;
-                div().id(*label).w(px(60.)).h(px(58.)).flex().flex_col().items_center().justify_center().gap_1().rounded_md().text_size(px(11.)).line_height(px(13.)).text_center()
+                div().id(*label).role(Role::Button).aria_label(label.replace('\n', " ")).when(can, |d| d.button(label.replace('\n', " "), c)).when(!can, |d| d.aria_description("Not available now")).when(switches(cmd), |d| d.aria_toggled(on.into())).when_some(keys_of(cmd), |d, k| d.aria_keyshortcuts(k)).w(px(60.)).h(px(58.)).flex().flex_col().items_center().justify_center().gap_1().rounded_md().text_size(px(11.)).line_height(px(13.)).text_center()
                     .bg(if on { c.brand_soft } else { c.surface })
                     .text_color(if can { c.text } else { c.faint })
                     .child(icon(pic, 22., if !can { c.faint } else if on { c.brand } else { c.text })).child(*label)
                     .tooltip(tip(label.replace('\n', " ").into(), keys_of(cmd)))
-                    .when(can, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)).active(|s| s.bg(c.press)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(cmd)), cx)))
+                    .when(can, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)).active(|s| s.bg(c.press)).on_click(cx.listener(move |m, _, w, cx| {
+                        // Pressed with the keyboard, the page is where it goes on.
+                        w.focus(&m.home(), cx);
+                        w.dispatch_action(Box::new(Run(cmd)), cx);
+                    })))
             }).collect::<Vec<_>>();
             Self::group(title, c).child(div().flex().children(buttons)).child(div().text_center().text_color(c.muted).text_size(px(10.5)).line_height(px(13.)).child(*title))
         }).collect::<Vec<_>>();
-        div().flex_none().bg(c.surface).border_b_1().border_color(c.line)
-            .child(div().flex().px_2().children(tabs))
+        div().id("ribbon").role(Role::Toolbar).aria_label("Ribbon").track_focus(&self.areas.ribbon).flex_none().bg(c.surface).border_b_1().border_color(c.line)
+            .child(div().id("ribbon-tabs").role(Role::TabList).flex().px_2().children(tabs))
             .child(div().id("band").h(px(82.)).flex().px_1().py_1().overflow_x_scroll().children(groups).when(matches!(name, "Comment" | "Measure"), |d| d.child(self.palette(c, cx))).when(name == "Edit" && !picture, |d| d.child(self.palette(c, cx))))
     }
 
@@ -165,12 +177,12 @@ impl Main {
         let now = self.settings.color;
         let dots = PALETTE.iter().enumerate().map(|(i, k)| {
             let k = *k;
-            div().id(("color", i)).size(px(22.)).rounded_full().cursor_pointer().border_2().border_color(if k == now { c.text } else { c.surface }).bg(crate::view::rgb3(k))
+            div().id(("color", i)).one_of(COLORS[i], k == now, c).size(px(22.)).rounded_full().cursor_pointer().border_2().border_color(if k == now { c.text } else { c.surface }).bg(crate::view::rgb3(k))
                 .on_click(cx.listener(move |m, _, _, cx| { m.settings.color = k; m.settings.save(); if m.typing.is_some() || !m.held().is_empty() { m.restyle(axpdf_document::content::Restyle { color: Some(k), ..Default::default() }, cx) } cx.notify() }))
         }).collect::<Vec<_>>();
         let widths = [("Thin", 1.0), ("Medium", 2.5), ("Thick", 5.0)].map(|(n, w)| {
             let on = self.settings.width == w;
-            div().id(n).px_2().rounded_md().cursor_pointer().bg(if on { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover)).child(n)
+            div().id(n).one_of(SharedString::from(format!("{n} lines")), on, c).px_2().rounded_md().cursor_pointer().bg(if on { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover)).child(n)
                 .on_click(cx.listener(move |m, _, _, cx| { m.settings.width = w; m.settings.save(); cx.notify() }))
         });
         Self::group("Style", c).px_2().child(div().flex().gap_1().pt_1().children(dots))

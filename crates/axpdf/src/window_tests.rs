@@ -70,6 +70,16 @@ impl Win<'_> {
     fn facts(&mut self, page: usize) {
         self.until("the page's text is read", move |m| m.tab().is_some_and(|t| t.facts.contains_key(&page)));
     }
+    /// Press and let go of a key, as pressing a button with the keyboard takes.
+    fn tap(&mut self, key: &'static str) {
+        self.cx.simulate_keystrokes(key);
+        self.cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+        self.idle();
+    }
+    fn at_page(&mut self) -> bool {
+        let f = self.main.read_with(self.cx, |m, _| m.focus.clone());
+        self.cx.update(|w, _| f.is_focused(w))
+    }
     fn comments(&self, page: usize) -> Vec<String> {
         self.main.read_with(self.cx, |m, _| m.doc().unwrap().annots(page).iter().map(|a| a.subtype.clone()).collect())
     }
@@ -754,6 +764,120 @@ fn new_documents_are_made(cx: &mut TestAppContext) {
 }
 
 // ---- How long the window is held ----
+
+/// Everything without a mouse: the parts of the window by F6, their controls by Tab, pressed with
+/// Enter, lists by the arrow keys, dialogs that keep Tab inside, and Escape back to the page.
+#[gpui::test]
+fn the_keyboard_reaches_everything(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["one word", "two word", "three word"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.idle();
+    assert!(w.at_page());
+    // The ribbon: its first tab, then the second, pressed.
+    w.tap("f6");
+    assert!(!w.at_page());
+    w.tap("tab");
+    w.tap("enter");
+    w.main.read_with(w.cx, |m, _| assert_eq!(m.ribbon, 1));
+    w.tap("space");
+    w.main.read_with(w.cx, |m, _| assert_eq!((m.ribbon, m.tab().unwrap().page()), (1, 0), "Space pressed the tab, and turned no page"));
+    w.tap("escape");
+    assert!(w.at_page());
+    // Round through the side panel and the status bar.
+    for (n, area) in ["ribbon", "side", "status"].into_iter().enumerate() {
+        w.tap("f6");
+        let a = w.main.read_with(w.cx, |m, _| [m.areas.ribbon.clone(), m.areas.side.clone(), m.areas.status.clone()][n].clone());
+        assert!(w.cx.update(|w, cx| a.contains_focused(w, cx)), "F6 to {area}");
+    }
+    w.tap("f6");
+    assert!(w.at_page());
+    w.tap("shift-f6");
+    let status = w.main.read_with(w.cx, |m, _| m.areas.status.clone());
+    assert!(w.cx.update(|w, cx| status.contains_focused(w, cx)));
+    w.tap("escape");
+    // Tab goes through a good number of controls and round again, never stuck.
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..200 {
+        w.cx.simulate_keystrokes("tab");
+        w.cx.run_until_parked();
+        let f = w.cx.update(|w, cx| w.focused(cx)).unwrap();
+        if !seen.insert(format!("{f:?}")) { break }
+    }
+    assert!((25..200).contains(&seen.len()), "{} controls", seen.len());
+    w.tap("escape");
+    // A list: down to the third match and Enter shows it.
+    w.run(Cmd::Find);
+    w.cx.simulate_input("word");
+    w.until("three matches", |m| m.tab().unwrap().find.count == 3 && !m.tab().unwrap().find.running);
+    w.tap("f6");
+    w.tap("f6");
+    let rows = |w: &mut Win| { let f = w.main.read_with(w.cx, |m, _| m.areas.list(crate::access::List::Hits)); w.cx.update(|w, _| f.is_focused(w)) };
+    for _ in 0..12 { if rows(&mut w) { break } w.cx.simulate_keystrokes("tab"); w.cx.run_until_parked(); }
+    assert!(rows(&mut w), "Tab reaches the list of matches");
+    for k in ["down", "down", "enter"] { w.tap(k) }
+    w.main.read_with(w.cx, |m, _| assert_eq!(m.tab().unwrap().find.now, Some((2, 0))));
+    w.tap("escape");
+    // A dialog keeps Tab to itself; its Cancel is pressed with Enter.
+    w.run(Cmd::Properties);
+    for _ in 0..15 {
+        w.cx.simulate_keystrokes("tab");
+        w.cx.run_until_parked();
+        let d = w.main.read_with(w.cx, |m, _| m.home());
+        assert!(w.cx.update(|w, cx| d.contains_focused(w, cx)), "Tab left the dialog");
+    }
+    w.tap("escape");
+    assert!(w.at_page());
+}
+
+/// What a screen reader is told. The interface library makes it only while one is running, so this
+/// looks at nothing unless built with a copy that always does (`docs/testing-accessibility.md`).
+#[gpui::test]
+fn a_screen_reader_gets_names_and_the_pages_words(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["one word", "two"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.idle();
+    w.facts(0);
+    let tree = |w: &mut Win| { w.cx.refresh().unwrap(); w.cx.run_until_parked(); w.cx.update(|w, _| w.debug_a11y_tree_json()) };
+    let Some(page) = tree(&mut w).filter(|t| t.contains("Ribbon")) else { return };
+    let keep = |name: &str, t: &str| if let Some(d) = std::env::var_os("AXPDF_TREES") { std::fs::write(Path::new(&d).join(name), t).unwrap() };
+    keep("page.json", &page);
+    for words in ["one word", "Page 1 of 2", "Save As", "Bookmarks", "Zoom in", "Page number", "Fit page"] {
+        assert!(page.contains(words), "{words} isn't told");
+    }
+    for i in 0..10 {
+        w.main.update(w.cx, |m, cx| { m.ribbon = i; cx.notify() });
+        let t = tree(&mut w).unwrap();
+        keep(&format!("ribbon-{i}.json"), &t);
+    }
+    w.run(Cmd::Find);
+    w.cx.simulate_input("word");
+    w.until("a match", |m| m.tab().unwrap().find.count == 1);
+    let t = tree(&mut w).unwrap();
+    keep("find.json", &t);
+    assert!(t.contains("1 of 1") || t.contains("Matches"));
+    w.run(Cmd::Escape);
+    w.run(Cmd::Properties);
+    let t = tree(&mut w).unwrap();
+    keep("dialog.json", &t);
+    assert!(t.contains("Document properties") && t.contains("Author"));
+}
+
+/// Pressing something with the mouse leaves the keyboard where it was.
+#[gpui::test]
+fn the_mouse_leaves_the_keyboard_on_the_page(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["one", "two"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.idle();
+    w.cx.simulate_click(point(px(80.), px(45.)), Modifiers::default());
+    w.idle();
+    assert!(w.at_page());
+    w.tap("right");
+    w.main.read_with(w.cx, |m, _| assert_eq!(m.tab().unwrap().page(), 1));
+}
+
 
 /// The longest single thing done on the window's thread, and what it was.
 struct Held(std::time::Duration, &'static str);

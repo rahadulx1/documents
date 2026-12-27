@@ -1,5 +1,6 @@
 //! Arranging pages, and what goes on many pages at once: headers, watermarks, stamps, bookmarks.
 
+use crate::access::Control as _;
 use crate::app::Main;
 use crate::commands::{Cmd, Run, Tool};
 use crate::dialog::{Dialog, Said};
@@ -542,7 +543,7 @@ impl Main {
     pub fn bookmark_tools(&self, c: Colors) -> Div {
         let some = self.tab().is_some_and(|t| t.mark.is_some());
         let b = |id: &'static str, pic: &'static str, tip: &'static str, cmd: Cmd, on: bool| {
-            div().id(id).p_1().rounded_sm().child(icon(pic, 14., if on { c.text } else { c.faint })).tooltip(crate::ribbon::tip(tip.into(), None))
+            div().id(id).role(Role::Button).aria_label(tip).when(on, |d| d.button(tip, c)).p_1().rounded_sm().child(icon(pic, 14., if on { c.text } else { c.faint })).tooltip(crate::ribbon::tip(tip.into(), None))
                 .when(on, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)).on_click(move |_, w, cx| w.dispatch_action(Box::new(Run(cmd)), cx)))
         };
         div().flex().gap_1().px_2().pb_1()
@@ -588,7 +589,7 @@ impl Main {
         let label = self.doc().and_then(|d| d.page_label(p)).unwrap_or_else(|| (p + 1).to_string());
         let this = cx.entity();
         let dragged = if on { t.chosen.iter().copied().collect() } else { vec![p] };
-        div().id(("thumb", p)).w(px(CELL)).h(px(ROW)).flex().flex_col().items_center().justify_center().gap_1().cursor_pointer().rounded_md().border_l_2().border_color(transparent_black())
+        div().id(("thumb", p)).role(Role::ListItem).aria_label(format!("Page {label}")).aria_selected(on || now).w(px(CELL)).h(px(ROW)).flex().flex_col().items_center().justify_center().gap_1().cursor_pointer().rounded_md().border_l_2().border_color(transparent_black())
             .when(on, |d| d.bg(c.brand_soft))
             .drag_over::<PagesDrag>(move |s, _, _, _| s.border_color(c.brand))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(c.brand))
