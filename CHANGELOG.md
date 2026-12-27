@@ -1,17 +1,29 @@
 # Changes
 
-## Unreleased
+## [0.5.1] - 2026-12-27
 
-- Checking spelling no longer holds the window up, which took over half a second on pages full of words.
-- Marking a selection for redaction in a very long document no longer holds the window up.
+**If you redacted a document with 0.5.0, do it again from the original with this version.** 0.5.0 took the words off the page, but could leave copies of them elsewhere in the file.
+
+### Redaction
+
+- A redacted word is now also taken out of links, scripts, names of places, page labels, articles, and the choices, tips and names of form fields. A comment's picture of the word goes too.
+- You are told when a marked word is too short to be looked for outside the pages.
+
+### Without a mouse
+
+- F6 goes from the page to the ribbon, the side panel and the status bar, Tab through their controls, the arrow keys through long lists, and Escape back to the page.
+- Screen readers are told the name and state of every control, and the words of the pages shown.
+
+### Fixed
+
+- Unsaved changes to a document with a password are kept against a crash too, encrypted so that only its password opens them.
+- Checking spelling, and marking a selection for redaction in a very long document, no longer hold the window up.
 - Stopping text recognition works at once, also the first time, while macOS is still preparing it.
 - The window opens inside small screens. Its title and the page controls could be cut off.
-- Everything can be used without a mouse: F6 goes from the page to the ribbon, the side panel and the status bar, Tab through their controls, the arrow keys through long lists, and Escape back to the page.
-- VoiceOver and Narrator are told the name and state of every control, and the words of the pages shown.
-- Unsaved changes to a document with a password are kept against a crash too, encrypted so that only its password opens them.
-- Redacting a word now also takes it out of links, scripts, names of places, page labels, articles, and the choices, tips and names of form fields. Before, copies there stayed in the file, and so did a comment's picture of the word.
-- A damaged scan could take gigabytes of memory.
-- Two kinds of damaged document no longer keep AxPDF busy for ever: a font with an endless table when drawn, and text placed nowhere when saved for Word.
+- Three kinds of damaged document no longer keep AxPDF busy for ever or fill the memory.
+
+### Installing
+
 - Windows: a .zip to use without installing.
 
 ## [0.5.0] - 2026-12-27

@@ -13,6 +13,11 @@ Everything known that is missing or works differently than you might expect.
 - Text is edited in languages written with Latin letters. Others are shown, searched and copied.
 - Links to other files can't be made.
 
+## Reading
+
+- Pages can't be turned on screen only: turning a page changes the document.
+- A picture is copied or saved out with *Edit content*, not while reading.
+
 ## Forms
 
 - Buttons and custom scripts don't run. The usual sums and checks do.
