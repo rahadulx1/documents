@@ -216,6 +216,8 @@ fn rewrite(path: &Path, dir: &Path, bad: &Mutex<Vec<String>>, good: &AtomicUsize
                 s.move_pages(&[0], 2).and_then(|_| s.save(Some(&to), SaveKind::Normal))
             }
         };
+        // (Signatures are left out of a file written anew.)
+        if done.as_ref().is_ok_and(|r| r.signatures > 0) { continue }
         if let Err(e) = done {
             refused.lock().unwrap().push(format!("{name} {how}: {}", e.message));
             let _ = std::fs::remove_file(&to);

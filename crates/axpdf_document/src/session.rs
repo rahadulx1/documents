@@ -321,7 +321,8 @@ impl Session {
         if keep {
             self.keep_password(&mut o)?;
         }
-        let report = self.editor()?.save(&path, in_place, &o)?;
+        let mut report = self.editor()?.save(&path, in_place, &o)?;
+        tell_of_signatures(&mut report);
         // After a rewrite, or in a new place, the file on disk is a different document from the
         // one the edits were made on: go on from the file. After an update it still begins with
         // it, and undo keeps working.
@@ -360,7 +361,9 @@ impl Session {
         }
         let mut o = o.clone();
         self.keep_password(&mut o)?;
-        self.editor()?.save(to, false, &o)
+        let mut report = self.editor()?.save(to, false, &o)?;
+        tell_of_signatures(&mut report);
+        Ok(report)
     }
 
     /// The engine writes a protected document without its password unless it is told to keep it.
@@ -369,6 +372,13 @@ impl Session {
             o.encrypt = reader_ops::pdf::crypt::kept(self.editor()?.source(0))?;
         }
         Ok(())
+    }
+}
+
+/// A signature holds for the very bytes that were signed: a file written anew is without it.
+fn tell_of_signatures(r: &mut SaveReport) {
+    if r.signatures > 0 && r.mode != "incremental" {
+        r.warnings.insert(0, "This copy is not signed: a signature holds only for the original, so it was left out.".into());
     }
 }
 

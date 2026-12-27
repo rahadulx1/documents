@@ -30,7 +30,7 @@ Everything known that is missing or works differently than you might expect.
 - The same word elsewhere on the pages stays until you mark it there too: *Find and mark* marks them all.
 - Files attached to a document aren't searched when redacting. You are told they are there.
 - Hidden layers are listed but can't be removed.
-- A signed document can't be saved over with changes its signature doesn't allow. Save a copy instead.
+- A signed document can't be saved over with changes its signature doesn't allow. Save a copy instead. The copy is without the signature, which holds only for the original.
 - When a document opened without its permissions password has to be written new, that password is lost.
 - A certificate you made yourself is shown as not confirmed, because nobody else vouches for it.
 

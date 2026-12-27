@@ -66,6 +66,18 @@ fn later(b: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
 }
 
 #[test]
+fn a_copy_without_the_signature_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Session::open(&signed(tmp.path()), None).ok().unwrap();
+    let copy = tmp.path().join("copy.pdf");
+    let r = s.save(Some(&copy), axpdf_document::SaveKind::Compact).unwrap();
+    assert!(r.warnings[0].contains("not signed"), "{:?}", r.warnings);
+    assert!(protect::check_signatures(&copy, None).unwrap().is_empty());
+    // Saved again, there is nothing more to say.
+    assert!(s.save(None, axpdf_document::SaveKind::Compact).unwrap().warnings.is_empty());
+}
+
+#[test]
 fn no_byte_can_be_changed_unseen() {
     let tmp = tempfile::tempdir().unwrap();
     let b = std::fs::read(signed(tmp.path())).unwrap();
