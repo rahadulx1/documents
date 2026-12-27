@@ -49,6 +49,7 @@ pub mod overlay;
 mod pages;
 pub mod redact;
 mod redact_paths;
+mod redact_sweep; // AxPDF: everything else that holds redacted text
 pub mod repair;
 pub mod scan;
 pub mod script_author;

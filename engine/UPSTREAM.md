@@ -24,6 +24,8 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/core/src/document.rs`: `forget_ocr`, so recognised words show only once they are in the document.
 - `crates/export/src/docx.rs`: a running head without a height no longer keeps the export going for ever.
 - `vendor/hayro-font/src/program/mod.rs`: a damaged font whose GSUB names too much to go through is drawn unhinted (not in `hayro-font.patch`).
+- `vendor/hayro-jbig2/src/decode/symbol.rs`: the symbols of one dictionary have a largest size together, so damaged ones don't fill the memory (not in `hayro-jbig2.patch`).
+- `crates/ops/src/edit/redact_sweep.rs` (new), `crates/ops/src/edit/redact.rs`: after the usual places, a redaction goes through everything the document reaches for the same words; metadata in two-byte text is read too, and a comment whose words went loses a look that shows them.
 - `crates/core/src/ocr.rs`: cancelling recognition doesn't wait for the system's recogniser.
 
 Lines we change carry a comment starting `AxPDF:`.

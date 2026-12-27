@@ -418,9 +418,14 @@ fn norm(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-fn holds(text: &str, terms: &[String]) -> bool {
+pub(super) fn holds(text: &str, terms: &[String]) -> bool {
     let t = norm(text);
     terms.iter().any(|x| !x.is_empty() && t.contains(x.as_str()))
+}
+
+/// AxPDF: whether metadata holds a term, in either width and with its `&amp;`s undone.
+fn xml_holds(b: &[u8], terms: &[String]) -> bool {
+    holds(&String::from_utf8_lossy(b), terms) || holds(&super::redact_sweep::plain(b), terms)
 }
 
 /// Keys of alternate text: what a reader or a search uses in place of the content.
@@ -2708,6 +2713,7 @@ pub fn redact(d: &mut EditDoc, areas: &[(usize, Vec<[f64; 4]>)], images: &[Redac
             remove_hidden_text(d, &terms, &report.hidden)?;
         }
         remove_hidden_media(d, &terms)?;
+        report.hidden.extend(super::redact_sweep::sweep(d, &terms)); // AxPDF: and everywhere else
         report.hidden.iter_mut().for_each(|h| h.removed = true);
     }
     Ok(report)
@@ -2930,7 +2936,7 @@ pub fn hidden(d: &EditDoc, terms: &[String]) -> Vec<Hidden> {
         }
     }
     if let Some(Obj::Stream(x)) = d.catalog().and_then(|c| c.get(b"Metadata").cloned()).map(|m| d.resolve(&m))
-        && d.stream_decoded(&x).is_some_and(|b| holds(&String::from_utf8_lossy(&b), &terms))
+        && d.stream_decoded(&x).is_some_and(|b| xml_holds(&b, &terms))
     {
         out.push(Hidden { place: "xmp".into(), name: "XMP".into(), removed: false });
     }
@@ -2978,7 +2984,7 @@ pub fn hidden(d: &EditDoc, terms: &[String]) -> Vec<Hidden> {
             out.push(Hidden { place: "pieceinfo".into(), name: format!("PieceInfo on page {}", p + 1), removed: false });
         }
         if let Some(Obj::Stream(x)) = pd.get(b"Metadata").map(|m| d.resolve(m))
-            && d.stream_decoded(&x).is_some_and(|b| holds(&String::from_utf8_lossy(&b), &terms))
+            && d.stream_decoded(&x).is_some_and(|b| xml_holds(&b, &terms))
         {
             out.push(Hidden { place: "page-xmp".into(), name: format!("XMP on page {}", p + 1), removed: false });
         }
@@ -3209,7 +3215,7 @@ fn annot_items(d: &EditDoc) -> Vec<(usize, Ref, Dict)> {
 
 /// `text` with each match of a term as written (case aside) made "█"; a match with other spacing
 /// takes the whole text.
-fn blot(text: &str, terms: &[String]) -> String {
+pub(super) fn blot(text: &str, terms: &[String]) -> String {
     let mut t = text.to_string();
     for term in terms {
         while let Some(i) = t.to_lowercase().find(term.as_str()).filter(|i| t.is_char_boundary(*i) && t.is_char_boundary(i + term.len())) {
@@ -3310,7 +3316,7 @@ fn remove_page_metadata(d: &mut EditDoc, terms: &[String]) -> Result<()> {
     for p in d.pages() {
         let Some(mut pd) = d.get_dict(p) else { continue };
         let holds_text = match pd.get(b"Metadata").map(|m| d.resolve(m)) {
-            Some(Obj::Stream(x)) => d.stream_decoded(&x).is_some_and(|b| holds(&String::from_utf8_lossy(&b), terms)),
+            Some(Obj::Stream(x)) => d.stream_decoded(&x).is_some_and(|b| xml_holds(&b, terms)),
             _ => false,
         };
         if holds_text {
@@ -3380,7 +3386,7 @@ fn remove_hidden_text(d: &mut EditDoc, terms: &[String], found: &[Hidden]) -> Re
             Some(Obj::Name(n)) if matches!(n.as_slice(), b"LineDimension" | b"PolyLineDimension" | b"PolygonDimension" | b"CountDimension")
         );
         let capped = matches!(a.get(b"Cap").map(|o| d.resolve(o)), Some(Obj::Bool(true)));
-        if changed && (a.name(b"Subtype") == Some(b"FreeText") || d.dget(&a, b"ReaderMeasure").is_some() || capped || dimension) {
+        if changed && (a.name(b"Subtype") == Some(b"FreeText") || d.dget(&a, b"ReaderMeasure").is_some() || capped || dimension || super::redact_sweep::look_says(d, &a)) { // AxPDF: or any look with text
             a.remove(b"AP");
         }
         if changed {

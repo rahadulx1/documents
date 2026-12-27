@@ -21,6 +21,8 @@ Everything known that is missing or works differently than you might expect.
 ## Redaction, passwords and signatures
 
 - Marks for redaction aren't kept in the file: apply them before you close it.
+- Copies outside the pages (in bookmarks, links, properties and so on) are found when they hold just what one mark covers. Mark a name by itself, not the whole line it is in. Words under three letters aren't looked for there.
+- The same word elsewhere on the pages stays until you mark it there too: *Find and mark* marks them all.
 - Files attached to a document aren't searched when redacting. You are told they are there.
 - Hidden layers are listed but can't be removed.
 - A signed document can't be saved over with changes its signature doesn't allow. Save a copy instead.

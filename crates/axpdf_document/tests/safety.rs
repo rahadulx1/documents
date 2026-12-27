@@ -194,3 +194,13 @@ fn a_save_keeps_the_mark_of_the_web() {
         assert!(std::fs::read_to_string(&zone).unwrap().contains("ZoneId=3"));
     }
 }
+
+/// 1 KB whose picture asked for 2.7 GB and 7 seconds.
+#[test]
+fn a_damaged_scan_is_drawn_at_once() {
+    let s = axpdf_document::Session::open(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/symbols-without-end.pdf")), None).ok().unwrap();
+    let from = std::time::Instant::now();
+    let _ = s.document().text_page(0);
+    let _ = s.document().render(&axpdf_document::core::RenderRequest::page(0, 1.0), &Default::default());
+    assert!(from.elapsed().as_secs() < 5, "{:?}", from.elapsed());
+}

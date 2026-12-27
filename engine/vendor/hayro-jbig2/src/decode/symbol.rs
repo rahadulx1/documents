@@ -77,6 +77,10 @@ pub(crate) fn decode(
     // end of the data that repeated until the height overflowed (34 s for 2400 bytes, found by
     // fuzzing). More empty height classes than symbols is a broken dictionary.
     let mut empty_height_classes: u32 = 0;
+    // AxPDF: all of a dictionary's symbols together are at most four whole pages at 600 dots an
+    // inch. Past the end of damaged data they came out thousands high, and 1 KB took 2.7 GB.
+    const MAX_PIXELS: u64 = 140_000_000;
+    let mut pixels: u64 = 0;
 
     while ctx.symbols_decoded_count < num_new_symbols {
         let height_class_delta =
@@ -106,6 +110,10 @@ pub(crate) fn decode(
                 .total_width
                 .checked_add(symbol_width)
                 .ok_or(OverflowError::BitmapDimension)?;
+            pixels += u64::from(symbol_width) * u64::from(ctx.height_class_height);
+            if pixels > MAX_PIXELS {
+                bail!(SymbolError::Invalid);
+            }
 
             match (ctx.header.flags.use_huffman, ctx.header.flags.use_refagg) {
                 (false, false) => {

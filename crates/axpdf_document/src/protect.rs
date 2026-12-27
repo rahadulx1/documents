@@ -151,6 +151,8 @@ pub struct Redaction {
     pub elsewhere: usize,
     /// Files attached to the document, which may hold the same things and aren't looked into.
     pub attached: usize,
+    /// Words under three letters, which are only taken off the page: elsewhere they'd match too much.
+    pub short: Vec<String>,
 }
 
 /// A kind of data a reader doesn't see but anyone can take out of the file.
@@ -320,6 +322,7 @@ impl Session {
             out.pictures = r.images_redacted + r.inline_images_removed;
             out.drawings = r.paths_redacted + r.regions_rasterised;
             out.others = r.annotations_removed + r.fields_cleared;
+            out.short = r.short_terms.clone();
             out.elsewhere = r.hidden.iter().filter(|h| h.removed).count() + r.alt_texts_removed;
             Ok(())
         })?;

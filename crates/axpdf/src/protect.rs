@@ -237,13 +237,14 @@ impl Main {
                         if n > 0 { parts.push(format!("{n} {w}")) }
                     }
                     let what = if parts.is_empty() { "Nothing was under the marks; they are covered in black".to_string() } else { format!("Taken out: {}", parts.join(", ")) };
+                    let what = if r.short.is_empty() { what } else { format!("{what}. Too short to look for outside the pages: {}", r.short.iter().take(5).map(|w| format!("“{w}”")).collect::<Vec<_>>().join(", ")) };
                     let _ = post.try_send(Box::new(move |m, _, cx| m.say(format!("{what}. Save to make it final."), false, cx)));
                     Ok(())
                 }, cx);
             }
             Said::Close
         }, cx)
-        .note(format!("Everything under the {} marked is taken out for good and covered in black: words, parts of pictures, comments, and the same words in the document's properties and bookmarks.", if t.marks.len() == 1 { "place".to_string() } else { format!("{} places", t.marks.len()) }))
+        .note(format!("Everything under the {} marked is taken out for good and covered in black: words, parts of pictures, comments, and the same words out of sight, such as in properties, bookmarks and links. The same words elsewhere on the pages stay unless you mark them too.", if t.marks.len() == 1 { "place".to_string() } else { format!("{} places", t.marks.len()) }))
         .note("You can undo it until you save. After that it can't be brought back from this file, so use Save As if you need the original.");
         if files > 0 {
             d = d.note(format!("{} attached to this document and may hold the same things. AxPDF doesn't look inside: remove them with Hidden data.", if files == 1 { "A file is".to_string() } else { format!("{files} files are") }));
