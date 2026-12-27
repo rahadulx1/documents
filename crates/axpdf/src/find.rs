@@ -74,7 +74,7 @@ impl Main {
         self.search(cx);
     }
     pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = self.tab_mut() {
+        for t in self.tabs.iter_mut() {
             if let Some(c) = t.find.cancel.take() {
                 c.cancel();
             }
@@ -91,16 +91,28 @@ impl Main {
     }
 
     pub fn search(&mut self, cx: &mut Context<Self>) {
+        let now = self.at;
+        for i in 0..self.tabs.len() {
+            if i == now || self.settings.find_all {
+                self.search_tab(i, cx);
+            } else if let Some(c) = self.tabs[i].find.cancel.take() {
+                c.cancel();
+            }
+        }
+    }
+
+    fn search_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         let text = self.find_field.read(cx).text().to_string();
         let post = self.post.clone();
-        let Some(t) = self.tab_mut() else { return };
+        let (case, whole) = self.tab().map_or((false, false), |t| (t.find.case, t.find.whole));
+        let Some(t) = self.tabs.get_mut(i) else { return };
         let Some(doc) = t.snap.as_ref().map(|s| s.doc.clone()) else { return };
         if let Some(c) = t.find.cancel.take() {
             c.cancel();
         }
         let (id, start) = (t.id, t.page());
         let f = &mut t.find;
-        *f = Find { open: true, case: f.case, whole: f.whole, run: f.run + 1, ..Default::default() };
+        *f = Find { open: true, case, whole, run: f.run + 1, ..Default::default() };
         cx.notify();
         if text.is_empty() {
             return;
@@ -128,7 +140,9 @@ impl Main {
                         let first = f.hits.range(start..).next().or_else(|| if done { f.hits.iter().next() } else { None }).map(|(p, _)| *p);
                         if let Some(p) = first {
                             f.now = Some((p, 0));
-                            m.show_hit(cx);
+                            if m.tab().is_some_and(|t| t.id == id) {
+                                m.show_hit(cx);
+                            }
                         }
                     }
                     cx.notify();
@@ -146,7 +160,11 @@ impl Main {
                         let words = |r: std::ops::Range<usize>| tp.text_range(r).replace('\n', " ");
                         batch.push((p.page, hits.into_iter().map(|h| Hit {
                             page: h.page,
-                            before: words(h.start.saturating_sub(24)..h.start),
+                            // With the space a line's end stands for.
+                            before: {
+                                let (all, word) = (words(h.start.saturating_sub(24)..h.end), words(h.start..h.end));
+                                all.strip_suffix(word.as_str()).map_or_else(|| words(h.start.saturating_sub(24)..h.start), str::to_owned)
+                            },
                             word: words(h.start..h.end),
                             after: words(h.end..(h.end + 40).min(n)),
                             rects: h.rects,
@@ -203,13 +221,14 @@ impl Main {
         let toggle = |id: &'static str, name: &'static str, on: bool| div().id(id).px_2().py(px(2.)).rounded_sm().border_1().cursor_pointer().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.surface }).child(name);
         let step = |id: &'static str, i: &'static str| div().id(id).p_1().rounded_sm().cursor_pointer().hover(|s| s.bg(c.hover)).child(icon(i, 14., c.text));
         Some(
-            div().id("find").occlude().absolute().top_2().right(px(24.)).flex().items_center().gap_2().p_2().rounded_lg().bg(c.surface).border_1().border_color(c.line).shadow_md()
+            div().id("find").occlude().absolute().top_2().right(px(24.)).max_w(self.view.size.width - px(48.)).flex().flex_wrap().items_center().gap_2().p_2().rounded_lg().bg(c.surface).border_1().border_color(c.line).shadow_md()
                 .child(div().w(px(220.)).px_2().py_1().rounded_md().border_1().border_color(c.line).bg(c.field).child(self.find_field.clone()))
                 .child(div().min_w(px(70.)).text_color(c.muted).child(state))
                 .child(step("find-up", "chevron_up_16").on_click(cx.listener(|m, _, _, cx| m.find_step(true, cx))))
                 .child(step("find-down", "chevron_down_16").on_click(cx.listener(|m, _, _, cx| m.find_step(false, cx))))
                 .child(toggle("case", "Match case", f.case).on_click(cx.listener(|m, _, _, cx| { if let Some(t) = m.tab_mut() { t.find.case = !t.find.case } m.search(cx) })))
                 .child(toggle("whole", "Whole words", f.whole).on_click(cx.listener(|m, _, _, cx| { if let Some(t) = m.tab_mut() { t.find.whole = !t.find.whole } m.search(cx) })))
+                .when(self.tabs.len() > 1, |d| d.child(toggle("all", "All open files", self.settings.find_all).on_click(cx.listener(|m, _, _, cx| { m.settings.find_all = !m.settings.find_all; m.settings.save(); m.search(cx) }))))
                 .child(step("find-close", "dismiss_16").on_click(cx.listener(|m, _, w, cx| m.close_find(w, cx))))
                 .into_any_element(),
         )

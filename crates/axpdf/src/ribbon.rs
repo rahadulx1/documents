@@ -19,15 +19,25 @@ const TABS: &[(&str, &[Group])] = &[
     ]),
     ("Comment", &[
         Group("Mark text", &[Item("Highlight", "text_effects_24", Cmd::Use(Tool::Highlight)), Item("Underline", "text_underline_16", Cmd::Use(Tool::Underline)), Item("Strike out", "subtract_12", Cmd::Use(Tool::Strike)), Item("Squiggly", "text_grammar_checkmark_24", Cmd::Use(Tool::Squiggly))]),
-        Group("Write", &[Item("Note", "note_28", Cmd::Use(Tool::Note)), Item("Text box", "textbox_32", Cmd::Use(Tool::TextBox))]),
-        Group("Draw", &[Item("Pencil", "paint_brush_32", Cmd::Use(Tool::Ink)), Item("Line", "color_line_16", Cmd::Use(Tool::Line)), Item("Arrow", "arrow_up_16", Cmd::Use(Tool::Arrow)), Item("Rectangle", "crop_32", Cmd::Use(Tool::Rect)), Item("Ellipse", "shapes_32", Cmd::Use(Tool::Ellipse))]),
-        Group("List", &[Item("All comments", "comment_multiple_32", Cmd::Show(Panel::Comments))]),
+        Group("Write", &[Item("Note", "note_28", Cmd::Use(Tool::Note)), Item("Text box", "textbox_32", Cmd::Use(Tool::TextBox)), Item("Stamp", "ax_stamp", Cmd::ChooseStamp)]),
+        Group("Draw", &[Item("Pencil", "paint_brush_32", Cmd::Use(Tool::Ink)), Item("Line", "color_line_16", Cmd::Use(Tool::Line)), Item("Arrow", "arrow_up_16", Cmd::Use(Tool::Arrow)), Item("Rectangle", "crop_32", Cmd::Use(Tool::Rect)), Item("Ellipse", "shapes_32", Cmd::Use(Tool::Ellipse)), Item("Eraser", "eraser_24", Cmd::Use(Tool::Eraser))]),
+        Group("List", &[Item("All comments", "comment_multiple_32", Cmd::Show(Panel::Comments)), Item("Summary", "list_24", Cmd::CommentSummary), Item("Export", "arrow_export_24", Cmd::ExportComments), Item("Import", "comment_add_32", Cmd::ImportComments)]),
+    ]),
+    ("Organise", &[
+        Group("Pages", &[Item("All pages", "layout_column_two_32", Cmd::Organise), Item("Turn left", "ax_rotate_left", Cmd::RotateLeft), Item("Turn right", "ax_rotate_right", Cmd::RotateRight), Item("Delete", "ax_page_remove", Cmd::DeletePages)]),
+        Group("Add", &[Item("Blank page", "ax_page_add", Cmd::InsertBlank), Item("From file", "ax_page_import", Cmd::InsertFile), Item("Replace", "arrow_sync_24", Cmd::ReplacePages)]),
+        Group("Files", &[Item("Extract", "ax_page_extract", Cmd::Extract), Item("Split", "ax_split", Cmd::Split), Item("Join files", "ax_merge", Cmd::Merge)]),
+        Group("Size", &[Item("Crop", "crop_32", Cmd::Use(Tool::Crop)), Item("Undo crop", "arrow_reset_32", Cmd::Uncrop), Item("Page size", "page_fit_24", Cmd::PaperSize)]),
+        Group("Mark pages", &[Item("Header, footer", "document_header_footer_32", Cmd::HeaderFooter), Item("Numbers", "number_symbol_32", Cmd::PageNumbers), Item("Watermark", "ax_watermark", Cmd::Watermark), Item("Picture", "image_32", Cmd::ImageMark), Item("Remove marks", "eraser_24", Cmd::RemoveMarks)]),
     ]),
     ("View", &[
         Group("Pages", &[Item("One", "document_one_page_32", Cmd::Spread(Spread::One)), Item("Two", "layout_column_two_32", Cmd::Spread(Spread::Two)), Item("Book", "book_open_32", Cmd::Spread(Spread::Book))]),
         Group("Go", &[Item("Back", "arrow_undo_16", Cmd::Back), Item("Forward", "arrow_redo_16", Cmd::Forward), Item("First", "arrow_up_16", Cmd::First), Item("Last", "arrow_down_16", Cmd::Last)]),
-        Group("Window", &[Item("Sidebar", "panel_left_32", Cmd::Sidebar), Item("Dark pages", "glasses_32", Cmd::DarkPages)]),
+        Group("Window", &[Item("Sidebar", "panel_left_32", Cmd::Sidebar), Item("Dark pages", "glasses_32", Cmd::DarkPages), Item("Split view", "split_vertical_32", Cmd::SplitView), Item("Full screen", "zoom_fit_24", Cmd::FullScreen), Item("New window", "window_new_32", Cmd::NewWindow)]),
         Group("Theme", &[Item("System", "settings_16", Cmd::Theme(Mode::System)), Item("Light", "eye_32", Cmd::Theme(Mode::Light)), Item("Dark", "color_32", Cmd::Theme(Mode::Dark))]),
+    ]),
+    ("Help", &[
+        Group("AxPDF", &[Item("Shortcuts", "text_font_24", Cmd::Shortcuts), Item("Updates", "arrow_sync_24", Cmd::Updates), Item("About", "book_open_16", Cmd::About)]),
     ]),
 ];
 
@@ -52,7 +62,10 @@ impl Main {
         let s = t.and_then(|t| t.snap.as_ref());
         let open = s.is_some();
         match c {
-            Cmd::Open => (true, false),
+            Cmd::Open | Cmd::NewWindow | Cmd::Shortcuts | Cmd::Updates | Cmd::About | Cmd::FullScreen => (true, false),
+            Cmd::SplitView => (open, self.split.is_some()),
+            Cmd::Organise => (open, open && self.grid),
+            Cmd::ChooseStamp => (open, self.tool == Tool::Stamp),
             Cmd::Theme(m) => (true, self.settings.mode == m),
             Cmd::DarkPages => (true, self.settings.dark_pages),
             Cmd::Sidebar => (open, self.settings.sidebar),
@@ -82,7 +95,7 @@ impl Main {
             let buttons = items.iter().map(|Item(label, pic, cmd)| {
                 let (can, on) = self.state(*cmd);
                 let cmd = *cmd;
-                div().id(*label).w(px(66.)).h(px(58.)).flex().flex_col().items_center().justify_center().gap_1().rounded_md().text_size(px(11.)).line_height(px(13.)).text_center()
+                div().id(*label).w(px(60.)).h(px(58.)).flex().flex_col().items_center().justify_center().gap_1().rounded_md().text_size(px(11.)).line_height(px(13.)).text_center()
                     .bg(if on { c.brand_soft } else { c.surface })
                     .text_color(if can { c.text } else { c.faint })
                     .child(icon(pic, 22., if !can { c.faint } else if on { c.brand } else { c.text })).child(*label)

@@ -59,9 +59,16 @@ pub struct Tab {
     pub find: Find,
     pub picked: Option<Picked>,
     /// Every comment, for the panel; read again after each change.
-    pub comments: Option<Arc<Vec<(usize, PageAnnot)>>>,
+    pub comments: Option<Arc<Vec<crate::tools::Line>>>,
     pub gathering: bool,
     pub busy: Option<&'static str>,
+    /// Pages chosen in the page list, and where a Shift-click counts from.
+    pub chosen: std::collections::BTreeSet<usize>,
+    pub chosen_from: Option<usize>,
+    /// The bookmark last clicked, by its place in the whole tree.
+    pub mark: Option<usize>,
+    /// How tall the view was when last drawn.
+    pub tall: f64,
 }
 
 pub struct Main {
@@ -89,10 +96,16 @@ pub struct Main {
     pub note_field: Entity<Field>,
     pub list: UniformListScrollHandle,
     pub quitting: bool,
+    /// All pages side by side instead of the page being read.
+    pub grid: bool,
+    pub grid_width: Pixels,
+    pub split: Option<crate::split::Split>,
+    pub rescue: crate::rescue::Rescue,
     pub _subs: Vec<Subscription>,
 }
 
-pub fn open_window(cx: &mut App, files: Vec<PathBuf>) -> Task<Result<WindowHandle<Main>>> {
+/// `first`: the window a run starts with, which offers what a crash left.
+pub fn open_window(cx: &mut App, files: Vec<PathBuf>, first: bool) -> Task<Result<WindowHandle<Main>>> {
     let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -106,6 +119,9 @@ pub fn open_window(cx: &mut App, files: Vec<PathBuf>) -> Task<Result<WindowHandl
         main.update(cx, |m, cx| {
             window.focus(&m.focus, cx);
             m.open_files(files, window, cx);
+            if first {
+                m.offer_rescue(window, cx);
+            }
         });
         main
     })
@@ -144,7 +160,7 @@ impl Main {
         window.on_window_should_close(cx, move |w, cx| this.update(cx, |m, cx| m.may_quit(w, cx)).unwrap_or(true));
         let settings = Settings::load();
         let colors = Colors::of(settings.mode, window);
-        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, list: UniformListScrollHandle::new(), quitting: false, _subs: subs }
+        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, list: UniformListScrollHandle::new(), quitting: false, grid: false, grid_width: px(900.), split: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -216,7 +232,7 @@ impl Main {
         let tab = Tab {
             id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread)),
             zoom: seen.as_ref().map_or(1.0, |s| s.zoom.clamp(MIN_ZOOM, MAX_ZOOM)), fit: seen.as_ref().map_or(Fit::Width, |s| s.fit), x: 0.0, y: 0.0,
-            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), picked: None, comments: None, gathering: false, busy: None,
+            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), picked: None, comments: None, gathering: false, busy: None, chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
         };
         self.tabs.push(tab);
         self.at = self.tabs.len() - 1;
@@ -317,6 +333,8 @@ impl Main {
         let Some(t) = self.tab() else { return };
         if let (Some(path), State::Ready) = (t.path.clone(), &t.state) {
             let r = Recent { path, page: t.page(), zoom: t.zoom, fit: t.fit, spread: t.layout.spread() };
+            // Another window may have opened files since.
+            self.settings.recent = Settings::load().recent;
             self.settings.visited(r);
             self.settings.save();
         }
@@ -347,9 +365,18 @@ impl Main {
             match b {
                 0 => m.save(None, SaveKind::Normal, true, w, cx),
                 2 => {
-                    if let Some(i) = m.tabs.iter().position(|t| t.id == id) {
-                        m.remove_tab(i, w, cx);
-                        m.go_on_quitting(w, cx);
+                    let (post, dir) = (m.post.clone(), m.rescue.dir.clone());
+                    // On its thread, after any keeping of changes still under way.
+                    if let Some(t) = m.by_id(id) {
+                        t.handle.send(move |s| {
+                            if let Some(d) = &dir {
+                                s.drop_recovery(d);
+                            }
+                            let _ = post.try_send(Box::new(move |m, w, cx| if let Some(i) = m.tabs.iter().position(|t| t.id == id) {
+                                m.remove_tab(i, w, cx);
+                                m.go_on_quitting(w, cx);
+                            }));
+                        });
                     }
                 }
                 _ => m.quitting = false,
@@ -403,12 +430,12 @@ impl Main {
     /// Change the current document on its thread, then show the result. `changed` says which
     /// pages look different, so the others keep their pictures.
     pub fn edit(&mut self, changed: Changed, f: impl FnOnce(&mut Session) -> Done<()> + Send + 'static, cx: &mut Context<Self>) {
-        let post = self.post.clone();
+        let (post, dir) = (self.post.clone(), self.rescue.dir.clone());
         let Some(t) = self.tab_mut() else { return };
         let id = t.id;
         t.busy.get_or_insert("Working");
         t.handle.send(move |s| {
-            let r = f(s);
+            let r = guarded(|| s.as_one(f));
             let changed = if r.is_ok() { changed } else { Changed::Nothing };
             let (snap, sizes) = seen(s, changed);
             let _ = post.try_send(Box::new(move |m, _, cx| {
@@ -417,6 +444,8 @@ impl Main {
                     m.say(format!("That couldn't be done: {}", e.message), true, cx);
                 }
             }));
+            // After the result is shown: nobody waits for it.
+            crate::rescue::keep(s, &dir);
         });
         cx.notify();
     }
@@ -453,6 +482,11 @@ impl Main {
         }
         t.reading.clear();
         t.picked = None;
+        if whole {
+            t.chosen.clear();
+            t.chosen_from = None;
+        }
+        t.mark = None;
         t.comments = None;
         t.gathering = false;
         let (doc, new) = (snap.doc.clone(), snap.doc.id());
@@ -479,7 +513,7 @@ impl Main {
 
     /// Save, to `to` or in place, away from the window's thread.
     pub fn save(&mut self, to: Option<PathBuf>, kind: SaveKind, then_close: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let post = self.post.clone();
+        let (post, dir) = (self.post.clone(), self.rescue.dir.clone());
         let Some(t) = self.tab_mut() else { return };
         if to.is_none() && t.path.is_none() {
             return self.save_as(kind, then_close, window, cx);
@@ -487,7 +521,14 @@ impl Main {
         let id = t.id;
         t.busy = Some("Saving");
         t.handle.send(move |s| {
-            let r = s.save(to.as_deref(), kind);
+            let before = s.path().map(Path::to_path_buf);
+            let r = guarded(|| s.save(to.as_deref(), kind));
+            if r.is_ok() {
+                if let (Some(d), Some(p)) = (&dir, before.filter(|p| s.path() != Some(p))) {
+                    axpdf_document::recovery::forget(d, &p);
+                }
+                crate::rescue::keep(s, &dir);
+            }
             // Saving changes nothing on the pages, though the file may be read afresh.
             let snap = s.snapshot(Changed::Nothing);
             let _ = post.try_send(Box::new(move |m, w, cx| {
@@ -674,6 +715,32 @@ impl Main {
                 self.settings.save();
                 return cx.notify();
             }
+            Cmd::NewWindow => return open_window(cx, vec![], false).detach(),
+            Cmd::FullScreen => return window.toggle_fullscreen(),
+            Cmd::Escape if window.is_fullscreen() && self.tool == Tool::Select && self.draft.is_none() && self.card.is_none() && !t_find_open(self) => return window.toggle_fullscreen(),
+            // The page is opened in the browser: AxPDF itself never goes online.
+            Cmd::Updates => return cx.open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")),
+            Cmd::Shortcuts => {
+                let mut d = Dialog::new("Keyboard shortcuts", &["Close"], |_, _, _, _, _| Said::Close, cx);
+                let mut seen = HashSet::new();
+                for (_, c) in crate::commands::KEYS {
+                    let name = crate::commands::name_of(*c);
+                    if seen.insert(name) {
+                        d = d.fact(name, crate::commands::keys_of(*c).unwrap_or_default());
+                    }
+                }
+                return self.show(d, window, cx);
+            }
+            Cmd::About => {
+                let d = Dialog::new("AxPDF", &["Close"], |_, _, _, _, _| Said::Close, cx)
+                    .fact("Version", env!("CARGO_PKG_VERSION")).note("A fast PDF reader and editor for Windows and Mac. Documents stay on this computer: nothing is sent anywhere.")
+                    .note("Built with open-source software; the NOTICE file that comes with AxPDF names it.");
+                return self.show(d, window, cx);
+            }
+            Cmd::SplitView => {
+                self.toggle_split();
+                return cx.notify();
+            }
             Cmd::Close => return self.close_tab(self.at, window, cx),
             Cmd::NextTab if !self.tabs.is_empty() => return self.select_tab((self.at + 1) % self.tabs.len(), window, cx),
             Cmd::PreviousTab if !self.tabs.is_empty() => return self.select_tab((self.at + self.tabs.len() - 1) % self.tabs.len(), window, cx),
@@ -753,7 +820,7 @@ impl Main {
                 }
                 window.focus(&self.focus, cx);
             }
-            _ => {}
+            c => drop(self.organise(c, window, cx) || self.share_comments(c, window, cx)),
         }
         cx.notify();
     }
@@ -791,6 +858,11 @@ impl Main {
     }
 }
 
+/// A fault inside a job is reported like any failure, so the window never waits for it.
+pub fn guarded<T>(f: impl FnOnce() -> Done<T>) -> Done<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(axpdf_document::core::Error::new(axpdf_document::core::ErrorKind::Unsupported, "something went wrong inside AxPDF. Your document on disk is unchanged")))
+}
+
 fn t_find_open(m: &Main) -> bool {
     m.tab().is_some_and(|t| t.find.open)
 }
@@ -818,7 +890,11 @@ fn seen(s: &Session, changed: Changed) -> (Snapshot, Vec<(usize, Size)>) {
 impl Tab {
     /// The page the reader is on: the one a third of the way down the view.
     pub fn page(&self) -> usize {
-        self.layout.first_of(self.layout.row_at(self.y + GAP * 3.0, self.zoom))
+        let row = self.layout.row_at(self.y + GAP * 3.0, self.zoom);
+        // Nearly scrolled away: the next one is what is being read.
+        let next = row + 1;
+        let gone = next < self.layout.rows() && self.layout.row_top(row, self.zoom) < self.y && self.layout.row_top(next, self.zoom) - self.y < self.tall / 3.0;
+        self.layout.first_of(if gone { next } else { row })
     }
     /// The page and how far down it, in points.
     fn here(&self) -> (usize, f64) {
@@ -838,6 +914,7 @@ impl Tab {
         if v.0 < 1.0 || self.layout.pages() == 0 {
             return;
         }
+        self.tall = v.1;
         let start = self.start.take();
         let page = start.map_or_else(|| self.page(), |s| s.0);
         if let Some(z) = self.layout.fit(self.fit, page, v).filter(|z| (z - self.zoom).abs() > 1e-6) {
@@ -883,11 +960,11 @@ impl Render for Main {
             .on_action(cx.listener(|m, a: &Run, w, cx| m.run(a.0, w, cx)))
             .on_action(cx.listener(|m, a: &Press, w, cx| m.press(a.0, w, cx)))
             .on_drop(cx.listener(|m, p: &ExternalPaths, w, cx| m.open_files(p.paths().to_vec(), w, cx)))
-            .child(self.tab_bar(c, cx))
-            .child(self.ribbon_view(c, cx))
+            .when(!window.is_fullscreen(), |d| d.child(self.tab_bar(c, cx)).child(self.ribbon_view(c, cx)))
             .child(div().flex_1().min_h_0().flex()
-                .children(self.side_view(c, window, cx))
-                .child(self.page_view(c, window, cx)))
+                .children(if window.is_fullscreen() { None } else { self.side_view(c, window, cx) })
+                .children(self.split_view(c, cx))
+                .child(if self.grid && self.tab().is_some_and(|t| t.snap.is_some()) { self.page_grid(c, cx) } else { self.page_view(c, window, cx) }))
             .child(self.status_bar(c, cx))
             .children(self.toast.clone().map(|(t, bad, _)| div().absolute().bottom(px(44.)).left_0().right_0().flex().justify_center()
                 .child(div().px_4().py_2().max_w(px(560.)).rounded_lg().shadow_lg().bg(if bad { c.danger } else { c.text }).text_color(c.surface).child(t))))

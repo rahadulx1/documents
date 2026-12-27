@@ -62,6 +62,10 @@ pub struct Session {
     saved_file: Option<(u64, i128)>,
     /// The file's time when it was opened.
     opened: i128,
+    /// How many operations the step ending at a mark is, when more than one; and, for redo, the
+    /// step beginning there.
+    groups: std::collections::HashMap<u64, usize>,
+    regroups: std::collections::HashMap<u64, usize>,
 }
 
 fn stamp_of(path: &Path) -> Option<(u64, i128)> {
@@ -86,7 +90,7 @@ impl Session {
     fn new(doc: Document, path: Option<PathBuf>, password: Option<&str>) -> Session {
         let unsaved = path.is_none();
         let opened = path.as_deref().and_then(stamp_of).map_or(0, |s| s.1);
-        Session {
+        Session { groups: Default::default(), regroups: Default::default(),
             shown: doc.clone(),
             base: doc,
             edit: None,
@@ -176,8 +180,11 @@ impl Session {
         if ops.is_empty() {
             return Ok(());
         }
+        let n = ops.len();
         self.editor()?.apply_batch(ops)?;
-        self.refresh_or_undo(1)
+        self.refresh_or_undo(n)?;
+        self.groups.insert(self.mark(), n);
+        Ok(())
     }
 
     fn refresh_or_undo(&mut self, steps: usize) -> Result<()> {
@@ -191,13 +198,48 @@ impl Session {
         Ok(())
     }
 
+    fn mark(&self) -> u64 {
+        self.edit.as_ref().map_or(0, |e| e.state_mark())
+    }
+    fn steps(&self) -> usize {
+        self.edit.as_ref().map_or(0, |e| e.history().len())
+    }
+
+    /// Whatever `f` changes is one step to undo. If it fails, none of it stays.
+    pub fn as_one(&mut self, f: impl FnOnce(&mut Session) -> Result<()>) -> Result<()> {
+        let before = self.steps();
+        let r = f(self);
+        let made = self.steps().saturating_sub(before);
+        if made > 1 || (made > 0 && r.is_err()) {
+            if r.is_err() {
+                let ed = self.editor()?;
+                ed.undo_many(made)?;
+                ed.forget_redo();
+                self.refresh()?;
+            } else {
+                self.groups.insert(self.mark(), made);
+            }
+        }
+        r
+    }
+
     pub fn undo(&mut self) -> Result<()> {
-        self.editor()?.undo()?;
+        let n = self.groups.get(&self.mark()).copied().unwrap_or(1);
+        self.editor()?.undo_many(n)?;
+        self.regroups.insert(self.mark(), n);
         self.refresh()
     }
 
     pub fn redo(&mut self) -> Result<()> {
-        self.editor()?.redo()?;
+        let n = self.regroups.get(&self.mark()).copied().unwrap_or(1);
+        let ed = self.editor()?;
+        for done in 0..n {
+            if let Err(e) = ed.redo() {
+                ed.undo_many(done)?;
+                self.refresh()?;
+                return Err(e);
+            }
+        }
         self.refresh()
     }
 

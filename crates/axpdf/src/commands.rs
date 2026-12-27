@@ -30,6 +30,9 @@ pub enum Tool {
     Arrow,
     Rect,
     Ellipse,
+    Stamp,
+    Eraser,
+    Crop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,38 @@ pub enum Cmd {
     NextTab,
     PreviousTab,
     Properties,
+    Organise,
+    RotateLeft,
+    RotateRight,
+    DeletePages,
+    InsertBlank,
+    InsertFile,
+    Extract,
+    Split,
+    Merge,
+    Uncrop,
+    PaperSize,
+    HeaderFooter,
+    PageNumbers,
+    Watermark,
+    ImageMark,
+    RemoveMarks,
+    ChooseStamp,
+    ReplacePages,
+    SplitView,
+    FullScreen,
+    NewWindow,
+    Shortcuts,
+    Updates,
+    About,
+    ExportComments,
+    ImportComments,
+    CommentSummary,
+    AddBookmark,
+    RenameBookmark,
+    DeleteBookmark,
+    IndentBookmark,
+    OutdentBookmark,
     Escape,
 }
 
@@ -116,6 +151,12 @@ pub const KEYS: &[(&str, Cmd)] = &[
     ("ctrl-tab", Cmd::NextTab),
     ("ctrl-shift-tab", Cmd::PreviousTab),
     ("secondary-d", Cmd::Properties),
+    ("secondary-b", Cmd::AddBookmark),
+    ("secondary-shift-left", Cmd::RotateLeft),
+    ("secondary-shift-right", Cmd::RotateRight),
+    ("secondary-n", Cmd::NewWindow),
+    ("f11", Cmd::FullScreen),
+    ("f1", Cmd::Shortcuts),
     ("escape", Cmd::Escape),
 ];
 
@@ -123,7 +164,7 @@ pub fn bind(cx: &mut App) {
     // Keys that also mean something in a text field are the field's while it has the focus.
     let keys = KEYS.iter().map(|(k, c)| {
         let plain = !k.contains("secondary-") && !k.contains("ctrl-") && !k.starts_with('f') && *c != Cmd::Escape;
-        let shared = matches!(c, Cmd::Undo | Cmd::Redo | Cmd::Copy | Cmd::SelectAll);
+        let shared = matches!(c, Cmd::Undo | Cmd::Redo | Cmd::Copy | Cmd::SelectAll | Cmd::RotateLeft | Cmd::RotateRight);
         key(k, Run(*c), if plain || shared { "Main && !Field" } else { "Main" }, cx)
     }).collect::<Vec<_>>();
     cx.bind_keys(keys);
@@ -168,16 +209,32 @@ pub fn keys_of(c: Cmd) -> Option<String> {
     Some(out)
 }
 
+/// What a command is called in the list of shortcuts.
+pub fn name_of(c: Cmd) -> &'static str {
+    match c {
+        Cmd::Open => "Open", Cmd::Save => "Save", Cmd::SaveAs => "Save as", Cmd::Print => "Print", Cmd::Close => "Close document", Cmd::Quit => "Quit",
+        Cmd::Undo => "Undo", Cmd::Redo => "Redo", Cmd::Copy => "Copy", Cmd::SelectAll => "Select all text", Cmd::Delete => "Delete comment",
+        Cmd::Find => "Find", Cmd::FindNext => "Next match", Cmd::FindPrevious => "Previous match", Cmd::GoTo => "Go to page",
+        Cmd::First => "First page", Cmd::Last => "Last page", Cmd::Next => "Next page", Cmd::Previous => "Previous page", Cmd::Back => "Back", Cmd::Forward => "Forward",
+        Cmd::ZoomIn => "Zoom in", Cmd::ZoomOut => "Zoom out", Cmd::ActualSize => "Actual size", Cmd::FitPage => "Fit page", Cmd::FitWidth => "Fit width",
+        Cmd::Sidebar => "Sidebar", Cmd::NextTab => "Next document", Cmd::PreviousTab => "Previous document", Cmd::Properties => "Document properties",
+        Cmd::AddBookmark => "Add bookmark", Cmd::RotateLeft => "Turn page left", Cmd::RotateRight => "Turn page right",
+        Cmd::NewWindow => "New window", Cmd::FullScreen => "Full screen", Cmd::Shortcuts => "This list", Cmd::Escape => "Cancel",
+        _ => "",
+    }
+}
+
 pub fn menus() -> Vec<Menu> {
     let i = |name: &'static str, c| MenuItem::action(name, Run(c));
     let line = MenuItem::separator;
     let menu = |name: &'static str, items| Menu { name: name.into(), items, disabled: false };
     vec![
-        menu("AxPDF", vec![i("Quit AxPDF", Cmd::Quit)]),
-        menu("File", vec![i("Open…", Cmd::Open), line(), i("Save", Cmd::Save), i("Save As…", Cmd::SaveAs), line(), i("Print…", Cmd::Print), i("Properties…", Cmd::Properties), line(), i("Close", Cmd::Close)]),
+        menu("AxPDF", vec![i("About AxPDF", Cmd::About), i("Check for Updates…", Cmd::Updates), line(), i("Quit AxPDF", Cmd::Quit)]),
+        menu("File", vec![i("Open…", Cmd::Open), i("New Window", Cmd::NewWindow), line(), i("Save", Cmd::Save), i("Save As…", Cmd::SaveAs), line(), i("Print…", Cmd::Print), i("Properties…", Cmd::Properties), line(), i("Close", Cmd::Close)]),
         menu("Edit", vec![i("Undo", Cmd::Undo), i("Redo", Cmd::Redo), line(), i("Copy", Cmd::Copy), i("Select All", Cmd::SelectAll), line(), i("Find…", Cmd::Find), i("Find Next", Cmd::FindNext), i("Find Previous", Cmd::FindPrevious)]),
-        menu("View", vec![i("Zoom In", Cmd::ZoomIn), i("Zoom Out", Cmd::ZoomOut), i("Actual Size", Cmd::ActualSize), i("Fit Width", Cmd::FitWidth), i("Fit Page", Cmd::FitPage), line(), i("Sidebar", Cmd::Sidebar), i("Dark Pages", Cmd::DarkPages)]),
+        menu("View", vec![i("Zoom In", Cmd::ZoomIn), i("Zoom Out", Cmd::ZoomOut), i("Actual Size", Cmd::ActualSize), i("Fit Width", Cmd::FitWidth), i("Fit Page", Cmd::FitPage), line(), i("Sidebar", Cmd::Sidebar), i("Dark Pages", Cmd::DarkPages), i("Split View", Cmd::SplitView), i("Full Screen", Cmd::FullScreen)]),
         menu("Go", vec![i("Next Page", Cmd::Next), i("Previous Page", Cmd::Previous), i("First Page", Cmd::First), i("Last Page", Cmd::Last), i("Go to Page…", Cmd::GoTo), line(), i("Back", Cmd::Back), i("Forward", Cmd::Forward)]),
+        menu("Help", vec![i("Keyboard Shortcuts", Cmd::Shortcuts)]),
     ]
 }
 
@@ -185,6 +242,11 @@ pub fn menus() -> Vec<Menu> {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn every_key_is_named() {
+        assert!(KEYS.iter().all(|k| !name_of(k.1).is_empty()));
+    }
 
     #[test]
     fn no_key_does_two_things() {

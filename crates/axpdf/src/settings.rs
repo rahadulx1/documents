@@ -15,6 +15,11 @@ pub struct Settings {
     pub color: [f64; 3],
     pub width: f64,
     pub sidebar: bool,
+    pub stamp: usize,
+    pub stamp_words: String,
+    pub comments_by: usize,
+    pub comments_show: usize,
+    pub find_all: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -29,13 +34,27 @@ pub struct Recent {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { mode: Mode::System, dark_pages: false, author: String::new(), recent: vec![], color: [0.86, 0.15, 0.15], width: 1.5, sidebar: true }
+        Self { mode: Mode::System, dark_pages: false, author: String::new(), recent: vec![], color: [0.86, 0.15, 0.15], width: 1.5, sidebar: true, stamp: 0, stamp_words: String::new(), comments_by: 0, comments_show: 0, find_all: false }
     }
 }
 
 const RECENT: usize = 20;
 
+#[cfg(test)]
+thread_local! {
+    /// Each test has settings of its own.
+    pub static TEST_FILE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn file() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEST_FILE.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    real_file()
+}
+
+#[cfg_attr(test, allow(dead_code))]
+fn real_file() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("AXPDF_SETTINGS") {
         return Some(d.into());
     }
@@ -48,6 +67,29 @@ fn file() -> Option<PathBuf> {
         home("HOME")?.join(".config")
     };
     Some(dir.join("AxPDF/settings.json"))
+}
+
+/// Faults are written down beside the settings, on this computer only.
+pub fn log_faults() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| {
+        usual(i);
+        let Some(f) = file().map(|f| f.with_file_name("crash.log")) else { return };
+        // A log nobody reads must not grow for ever.
+        if std::fs::metadata(&f).is_ok_and(|m| m.len() > 1 << 20) {
+            let _ = std::fs::remove_file(&f);
+        }
+        let _ = f.parent().map(std::fs::create_dir_all);
+        if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+            use std::io::Write;
+            let _ = writeln!(out, "AxPDF {} on {}: {i}\n{}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::backtrace::Backtrace::force_capture());
+        }
+    }));
+}
+
+/// Where unsaved changes are kept against a crash.
+pub fn recovery_dir() -> Option<PathBuf> {
+    Some(file()?.with_file_name("recovery"))
 }
 
 impl Settings {

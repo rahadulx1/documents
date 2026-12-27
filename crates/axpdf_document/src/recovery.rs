@@ -52,6 +52,11 @@ impl Left {
     }
 }
 
+/// Nothing is left to recover of `document`.
+pub fn forget(dir: &Path, document: &Path) {
+    let _ = journal::remove(dir, document);
+}
+
 impl Session {
     /// Bring the recovery file in `dir` up to date: written while there are unsaved changes, gone
     /// when there are none. Protected documents are left out (the file would hold in clear what

@@ -15,6 +15,7 @@ pub enum Drag {
     Bar { grip: f64 },
     /// Drawing with a tool, or moving a picked comment (see `tools.rs`).
     Tool,
+    Erase,
 }
 
 pub const BAR: f64 = 14.0;
@@ -133,6 +134,20 @@ impl Main {
                         window.paint_quad(fill(place(q), rgba(0x3B82F652)));
                     }
                 }
+                // The engine leaves a note's icon to the program showing it.
+                for a in t.facts.get(&p).into_iter().flat_map(|f| f.annots.iter()).filter(|a| a.note() && a.reply_to.is_none()) {
+                    let mut q = place(Rect::new(a.rect[0], a.rect[1], a.rect[2], a.rect[3]));
+                    if let Some(k) = t.picked.as_ref().filter(|k| k.page == p && k.index == a.index) {
+                        q = place(k.rect_now());
+                    }
+                    let u = q.size.width.min(q.size.height);
+                    let color = a.color.map_or(rgb3([1.0, 0.8, 0.2]), |k| rgb3(k.map(f64::from)));
+                    let ink: Hsla = rgba(0x000000B0).into();
+                    window.paint_quad(quad(Bounds::new(q.origin, size(u, u)), u * 0.15, color, px(1.), ink, BorderStyle::Solid));
+                    for (i, w) in [0.6, 0.6, 0.35].into_iter().enumerate() {
+                        window.paint_quad(fill(Bounds::new(q.origin + point(u * 0.2, u * (0.27 + 0.2 * i as f32)), size(u * w, u * 0.07)), ink));
+                    }
+                }
                 if let Some(k) = t.picked.as_ref().filter(|k| k.page == p) {
                     let q = place(k.rect_now());
                     window.paint_quad(outline(q.dilate(px(2.)), c.brand, BorderStyle::Dashed));
@@ -195,6 +210,11 @@ impl Main {
         let Some((page, p)) = self.page_point(e.position) else { return };
         match self.tool {
             Tool::Hand => self.start_pan(e.position),
+            Tool::Stamp => self.place_stamp(page, [p.x as f64, p.y as f64], cx),
+            Tool::Eraser => {
+                self.erase_at(page, p, cx);
+                self.drag = Some(Drag::Erase);
+            }
             Tool::Select | Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly => {
                 if self.tool == Tool::Select {
                     if self.pick(page, p, cx) {
@@ -273,6 +293,9 @@ impl Main {
                 }
             }
             Some(Drag::Tool) => self.move_draft(e.position, e.modifiers.shift),
+            Some(Drag::Erase) => if let Some((page, p)) = self.page_point(e.position) {
+                self.erase_at(page, p, cx);
+            },
             None => return,
         }
         cx.notify();

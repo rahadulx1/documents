@@ -1,0 +1,50 @@
+%PDF-1.7
+1 0 obj
+<</Type/Catalog/Pages 2 0 R>>
+endobj
+2 0 obj
+<</Type/Pages/Count 3/Kids[5 0 R 7 0 R 9 0 R]>>
+endobj
+3 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>
+endobj
+4 0 obj
+<</Length 243>>stream
+BT /F 26 Tf 72 740 Td (Welcome to AxPDF) Tj /F 13 Tf 0 -44 Td (This short document is for trying things out.) Tj 0 -22 Td (Search for a word, highlight a line, or turn a page.) Tj 0 -22 Td (Everything you do here can be undone.) Tj 0 -22 Td ET
+endstream
+endobj
+5 0 obj
+<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F 3 0 R>>>>>>
+endobj
+6 0 obj
+<</Length 234>>stream
+BT /F 26 Tf 72 740 Td (Second page) Tj /F 13 Tf 0 -44 Td (The quick brown fox jumps over the lazy dog.) Tj 0 -22 Td (Numbers for searching: 1024, 2048 and 4096.) Tj 0 -22 Td (Add a note in the margin and save the file.) Tj 0 -22 Td ET
+endstream
+endobj
+7 0 obj
+<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 6 0 R/Resources<</Font<</F 3 0 R>>>>>>
+endobj
+8 0 obj
+<</Length 149>>stream
+BT /F 26 Tf 72 740 Td (Third page) Tj /F 13 Tf 0 -44 Td (The last page of the sample.) Tj 0 -22 Td (Try deleting it, then press undo.) Tj 0 -22 Td ET
+endstream
+endobj
+9 0 obj
+<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 8 0 R/Resources<</Font<</F 3 0 R>>>>>>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000054 00000 n 
+0000000117 00000 n 
+0000000180 00000 n 
+0000000471 00000 n 
+0000000582 00000 n 
+0000000864 00000 n 
+0000000975 00000 n 
+0000001172 00000 n 
+trailer<</Size 10/Root 1 0 R>>
+startxref
+1283
+%%EOF

@@ -75,13 +75,12 @@ impl Win<'_> {
 fn open<'a>(cx: &'a mut TestAppContext, dir: &Path, files: Vec<PathBuf>) -> Win<'a> {
     // The document threads are real ones.
     cx.executor().allow_parking();
-    // SAFETY: every test sets the same kind of value, before the window reads it.
-    unsafe { std::env::set_var("AXPDF_SETTINGS", dir.join("settings.json")) };
+    crate::settings::TEST_FILE.set(Some(dir.join("settings.json")));
     let n = files.len();
     let window = cx.update(|cx| {
         crate::field::bind(cx);
         crate::commands::bind(cx);
-        open_window(cx, files)
+        open_window(cx, files, true)
     });
     let window = cx.foreground_executor().block_test(window).unwrap();
     let main = window.root(cx).unwrap();
@@ -97,7 +96,7 @@ fn a_document_opens_and_every_command_runs(cx: &mut TestAppContext) {
     let path = file(dir.path(), "a.pdf", &["alpha", "bravo", "charlie"]);
     let mut w = open(cx, dir.path(), vec![path]);
     for (_, c) in KEYS {
-        if !matches!(c, Cmd::Open | Cmd::SaveAs | Cmd::Close | Cmd::Quit | Cmd::Print) {
+        if !matches!(c, Cmd::Open | Cmd::SaveAs | Cmd::Close | Cmd::Quit | Cmd::Print | Cmd::NewWindow) {
             w.run(*c);
             w.run(Cmd::Escape);
         }
@@ -190,6 +189,164 @@ fn closing_with_changes_asks_first(cx: &mut TestAppContext) {
     assert_eq!(w.main.read_with(w.cx, |m, _| (m.tabs.len(), m.dialog.is_some())), (2, true));
     // Don't Save.
     w.cx.dispatch_action(crate::dialog::Press(2));
-    w.idle();
+    w.until("the tab closes", |m| m.tabs.len() == 1);
     assert_eq!(w.main.read_with(w.cx, |m, _| (m.tabs.len(), m.dialog.is_some())), (1, false));
+}
+
+impl Win<'_> {
+    fn choose(&mut self, pages: &[usize]) {
+        let pages = pages.iter().copied().collect();
+        self.main.update(self.cx, |m, _| m.tab_mut().unwrap().chosen = pages);
+    }
+    fn press(&mut self, button: usize) {
+        self.main.update_in(self.cx, |m, w, cx| m.press(button, w, cx));
+        self.idle();
+        self.main.read_with(self.cx, |m, _| assert!(m.dialog.as_ref().is_none_or(|d| d.wrong.is_none())));
+    }
+    fn words(&mut self) -> Vec<String> {
+        self.main.read_with(self.cx, |m, _| {
+            let d = m.doc().unwrap();
+            (0..d.page_count()).map(|p| d.text_page(p).unwrap().chars.iter().map(|c| c.c).collect::<String>().trim().to_string()).collect()
+        })
+    }
+    fn no_complaint(&mut self) {
+        self.main.read_with(self.cx, |m, _| assert!(m.toast.as_ref().is_none_or(|t| !t.1), "{:?}", m.toast));
+    }
+}
+
+#[gpui::test]
+fn pages_are_organised(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha", "bravo", "charlie", "delta"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::Organise);
+    w.choose(&[1, 2]);
+    w.run(Cmd::DeletePages);
+    assert_eq!(w.words(), ["alpha", "delta"]);
+    w.run(Cmd::Undo);
+    assert_eq!(w.words(), ["alpha", "bravo", "charlie", "delta"]);
+    w.choose(&[0]);
+    w.run(Cmd::InsertBlank);
+    assert_eq!(w.words(), ["alpha", "", "bravo", "charlie", "delta"]);
+    w.choose(&[0]);
+    w.run(Cmd::RotateRight);
+    w.main.read_with(w.cx, |m, _| assert!(m.tab().unwrap().layout.sizes()[0].w > 800.0));
+    w.choose(&[0, 1, 2, 3, 4]);
+    w.run(Cmd::DeletePages);
+    assert_eq!(w.words().len(), 5, "never the last page");
+    w.main.update(w.cx, |m, _| m.toast = None);
+    w.run(Cmd::Organise);
+    for c in [Cmd::PageNumbers, Cmd::Watermark, Cmd::PaperSize] {
+        w.run(c);
+        w.press(0);
+        w.no_complaint();
+    }
+    let words = w.words();
+    assert!(words[4].contains('5') && words[4].contains("CONFIDENTIAL"), "{words:?}");
+    w.run(Cmd::HeaderFooter);
+    w.main.update_in(w.cx, |m, win, cx| {
+        let d = m.dialog.as_ref().unwrap();
+        let crate::dialog::Row::Text(_, f) = &d.rows[1] else { panic!("the first place") };
+        f.clone().update(cx, |f, cx| f.set("{page} of {pages} in {file}", cx));
+        m.press(0, win, cx);
+    });
+    w.idle();
+    assert!(w.words()[1].contains("2 of 5 in a.pdf"), "{:?}", w.words());
+}
+
+#[gpui::test]
+fn bookmarks_and_stamps(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha", "bravo"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    let marks = |w: &mut Win, want: usize| w.until("the bookmarks are read", move |m| m.tab().unwrap().outline.as_ref().is_some_and(|o| o.len() == want));
+    marks(&mut w, 0);
+    w.run(Cmd::Show(Panel::Bookmarks));
+    for n in 1..=2 {
+        w.run(Cmd::AddBookmark);
+        w.press(0);
+        marks(&mut w, n);
+    }
+    w.main.update(w.cx, |m, _| m.tab_mut().unwrap().mark = Some(1));
+    w.run(Cmd::IndentBookmark);
+    marks(&mut w, 1);
+    w.main.update(w.cx, |m, _| m.tab_mut().unwrap().mark = Some(0));
+    w.run(Cmd::DeleteBookmark);
+    w.run(Cmd::ChooseStamp);
+    w.press(0);
+    w.main.read_with(w.cx, |m, _| assert_eq!(m.tool, Tool::Stamp));
+    let at = w.at(0, 300.0, 200.0);
+    w.drag(at, at);
+    assert_eq!(w.comments(0), ["Stamp"]);
+    w.no_complaint();
+}
+
+#[gpui::test]
+fn comments_are_answered_and_judged(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::Use(Tool::Note));
+    let at = w.at(0, 300.0, 300.0);
+    w.drag(at, at);
+    w.cx.simulate_input("why?");
+    w.main.update_in(w.cx, |m, win, cx| m.keep_card(win, cx));
+    w.idle();
+    w.facts(0);
+    w.main.update_in(w.cx, |m, win, cx| {
+        let a = m.doc().unwrap().annots(0)[0].clone();
+        m.pick_index(0, a, cx);
+        m.reply(0, 0, win, cx);
+    });
+    w.cx.simulate_input("because");
+    w.main.update_in(w.cx, |m, win, cx| m.keep_card(win, cx));
+    w.idle();
+    w.main.update(w.cx, |m, cx| m.set_status(0, 0, axpdf_document::core::measure::AnnotStatus::Accepted, cx));
+    w.idle();
+    w.run(Cmd::Show(Panel::Comments));
+    w.until("the list is read", |m| m.tab().unwrap().comments.is_some());
+    w.main.read_with(w.cx, |m, _| {
+        let l = m.tab().unwrap().comments.clone().unwrap();
+        assert_eq!((l.len(), l[0].status.as_deref(), l[1].reply, l[1].annot.contents.as_deref()), (2, Some("Accepted"), true, Some("because")));
+    });
+    w.main.update(w.cx, |m, cx| m.arrange_comments(1, 1, cx));
+    w.until("the open ones are listed", |m| m.tab().unwrap().comments.as_ref().is_some_and(|l| l.is_empty()));
+}
+
+#[gpui::test]
+fn a_crash_loses_nothing(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha", "bravo"]);
+    let kept = || std::fs::read_dir(dir.path().join("recovery")).unwrap().flatten().filter(|f| !f.file_name().to_string_lossy().starts_with("run-")).count();
+    let mut w = open(cx, dir.path(), vec![path.clone()]);
+    w.choose(&[0]);
+    w.run(Cmd::DeletePages);
+    w.until("the change is kept", |_| kept() > 0);
+    // Gone without a word, as in a crash.
+    let mut again = w.cx.cx.clone();
+    let mut w = open(&mut again, dir.path(), vec![path]);
+    w.main.read_with(w.cx, |m, _| assert!(m.dialog.is_some(), "it offers what was left"));
+    w.press(0);
+    assert_eq!(w.words(), ["bravo"]);
+    assert!(w.main.read_with(w.cx, |m, _| m.tabs.len() == 1 && m.tab().unwrap().snap.as_ref().unwrap().modified));
+    w.run(Cmd::Save);
+    assert_eq!(kept(), 0, "nothing left once saved");
+}
+
+#[gpui::test]
+fn two_documents_side_by_side(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let files = vec![file(dir.path(), "a.pdf", &["alpha", "bravo"]), file(dir.path(), "b.pdf", &["alpha alpha"])];
+    let mut w = open(cx, dir.path(), files);
+    w.run(Cmd::SplitView);
+    w.main.update(w.cx, |m, _| m.settings.find_all = true);
+    w.run(Cmd::Find);
+    w.cx.simulate_input("alpha");
+    w.until("both are searched", |m| m.tabs.iter().map(|t| t.find.count).collect::<Vec<_>>() == [1, 2]);
+    w.run(Cmd::Escape);
+    let (a, b) = w.main.read_with(w.cx, |m, _| (m.tabs[0].id, m.tabs[1].id));
+    w.main.update_in(w.cx, |m, win, cx| m.pages_to_tab(a, vec![1], b, win, cx));
+    w.until("the page arrives", |m| m.tabs[1].layout.pages() == 2);
+    assert_eq!(w.words(), ["alpha alpha", "bravo"]);
+    w.no_complaint();
 }

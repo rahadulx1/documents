@@ -540,11 +540,12 @@ dependencies = [
 
 [[package]]
 name = "axpdf"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "axpdf_document",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "image",
  "serde",
@@ -561,6 +562,7 @@ version = "0.1.0"
 dependencies = [
  "reader-core",
  "reader-ops",
+ "roxmltree",
  "tempfile",
 ]
 
@@ -2603,6 +2605,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui-pre",
  "gpui-pre-util",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -2754,6 +2757,7 @@ dependencies = [
  "gpui-pre-linux",
  "gpui-pre-macos",
  "gpui-pre-web",
+ "gpui-pre-wgpu",
  "gpui-pre-windows",
 ]
 
@@ -2858,6 +2862,7 @@ dependencies = [
  "etagere",
  "gpui-pre",
  "gpui-pre-util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",

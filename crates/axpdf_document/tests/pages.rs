@@ -122,3 +122,58 @@ fn unsaved_changes_survive_a_crash() {
     found[0].discard().unwrap();
     assert!(left().is_empty());
 }
+
+#[test]
+fn comments_move_between_copies_even_when_one_is_turned() {
+    use axpdf_document::ops::edit::annots::{self, LineEnding, Markup, Shape, stamp};
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["a", "b"]);
+    let shapes = vec![
+        Shape::Highlight(vec![[72.0, 72.0, 200.0, 90.0], [72.0, 92.0, 150.0, 110.0]]),
+        Shape::Note([300.0, 100.0]),
+        Shape::Square([100.0, 200.0, 180.0, 260.0]),
+        Shape::Line { from: [100.0, 300.0], to: [200.0, 340.0], start_end: LineEnding::None, end_end: LineEnding::OpenArrow },
+        Shape::Ink(vec![vec![[10.0, 400.0], [20.0, 410.0], [30.0, 405.0]]]),
+        Shape::Polygon(vec![[300.0, 300.0], [350.0, 300.0], [320.0, 350.0]]),
+        Shape::FreeText { rect: [100.0, 500.0, 300.0, 560.0], size: 14.0, align: Some(1), border_color: None, fill_color: None, font: None, fit: false },
+    ];
+    let mut s = Session::open(&path, None).unwrap();
+    for shape in &shapes {
+        let (id, date) = stamp();
+        let markup = Markup { shape: shape.clone(), color: [0.2, 0.4, 0.6], width: 2.0, author: Some("A & B".into()), contents: Some("see <this>\n\"here\"".into()), ..Default::default() };
+        s.apply(Op::AddMarkup { page: 1, markup, id, date }).unwrap();
+    }
+    let first = annots::list(s.editor().unwrap(), 1).unwrap()[0].annot;
+    let (id, date) = stamp();
+    let answer = Markup { shape: Shape::Note([72.0, 72.0]), contents: Some("agreed".into()), in_reply_to: Some(first), flags: Some(axpdf_document::xfdf::REPLY), ..Default::default() };
+    s.apply(Op::AddMarkup { page: 1, markup: answer, id, date }).unwrap();
+    let (xml, n) = s.comments_out().unwrap();
+    assert_eq!(n, shapes.len() + 1);
+    for turned in [false, true] {
+        let mut t = Session::open(&path, None).unwrap();
+        if turned {
+            t.apply(Op::Rotate { pages: vec![1], degrees: 90, absolute: false }).unwrap();
+        }
+        assert_eq!(t.comments_in(&xml).unwrap(), (shapes.len() + 1, 0));
+        if turned {
+            // Turned back, everything is where it was.
+            t.apply(Op::Rotate { pages: vec![1], degrees: 0, absolute: true }).unwrap();
+        }
+        let got = annots::list(t.editor().unwrap(), 1).unwrap();
+        assert_eq!(got.last().unwrap().markup.as_ref().unwrap().in_reply_to, Some(got[0].annot));
+        for (a, want) in got.iter().zip(&shapes) {
+            let m = a.markup.as_ref().unwrap();
+            assert_eq!(m.author.as_deref(), Some("A & B"));
+            assert_eq!(m.contents.as_deref(), Some("see <this>\n\"here\""));
+            if let (Some(x), Some(y)) = (m.shape.extent(), want.extent()) {
+                assert!(x.iter().zip(&y).all(|(p, q)| (p - q).abs() < 0.1), "{turned} {:?} {want:?}", m.shape);
+            }
+        }
+    }
+    let mut once = Session::open(&path, None).unwrap();
+    once.comments_in(&xml).unwrap();
+    once.undo().unwrap();
+    assert!(annots::list(once.editor().unwrap(), 1).unwrap().is_empty(), "one undo takes them all back");
+    assert!(s.comments_in("<xfdf><annots><text page='9' rect='1,1,2,2'/></annots></xfdf>").unwrap() == (0, 1));
+    assert!(s.comments_in("not xml").is_err());
+}

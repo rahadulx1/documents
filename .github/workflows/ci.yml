@@ -22,7 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # Each push is tested on a Mac before it is made; a Mac here costs ten times as much of
+        # a private repository's monthly minutes. Releases are tested on both.
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       # The sample files are byte for byte what the tests expect.

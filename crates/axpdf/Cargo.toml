@@ -1,6 +1,7 @@
 [package]
 name = "axpdf"
-version = "0.1.0"
+version = "0.2.0"
+repository = "https://github.com/rahadulx1/axpdf"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -15,6 +16,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 smallvec = "1"
 async-channel = "2.5"
 unicode-segmentation = "1"
+tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -23,7 +25,11 @@ gpui_platform = { package = "gpui-pre-platform", version = "0.3.12", features = 
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "0.3.12", features = ["test-support"] }
-tempfile = "3"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+# Real drawing off screen, for the pictures in `pictures.rs`.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "0.3.12", features = ["test-support"] }
+gpui_apple = { package = "gpui-pre-apple", version = "0.3.12", features = ["font-kit"] }

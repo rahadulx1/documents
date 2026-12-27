@@ -1,0 +1,121 @@
+name: Release
+
+# A tag vX.Y.Z tests and builds AxPDF for macOS and Windows and publishes a
+# GitHub release with the installers, their checksums and that version's
+# section of CHANGELOG.md. Run by hand, it builds the same files and keeps
+# them as artefacts without publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: tag matches the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/axpdf/Cargo.toml | head -1)
+          [ "$TAG" = "v$version" ] || { echo "tag $TAG, but Cargo.toml has $version" >&2; exit 1; }
+          tools/release/notes.sh "$version" > /dev/null
+
+  test:
+    name: test (${{ matrix.os }})
+    needs: version
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked --no-fail-fast
+
+  macos:
+    name: macOS (universal)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/bundle/macos.sh --universal --dmg --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            target/dist/bundle/axpdf-*.dmg
+            target/dist/bundle/axpdf-*.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x86_64)
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: choco install innosetup --no-progress -y
+      - run: tools/bundle/windows.sh
+      # The installer installs, and what it installs is the app.
+      - name: Try the installer
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/installers/*-setup.exe
+          Start-Process $setup -ArgumentList '/VERYSILENT','/CURRENTUSER','/DIR=C:\axpdf-test' -Wait
+          if (-not (Test-Path C:\axpdf-test\axpdf.exe)) { throw 'axpdf.exe was not installed' }
+          (Get-Item C:\axpdf-test\axpdf.exe).VersionInfo | Format-List ProductName, ProductVersion
+      # It opens a document on Windows, stays open, and searches and
+      # edits. The pictures are for a person to look at.
+      - name: Try the app
+        shell: pwsh
+        run: tools/release/try-windows.ps1 -Sample docs/sample.pdf -Exe C:\axpdf-test\axpdf.exe -Out target\pictures
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-pictures
+          path: target/pictures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            target/installers/axpdf-*-setup.exe
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    if: github.ref_type == 'tag'
+    needs: [test, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          # Not the pictures.
+          pattern: "@(macos|windows)"
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum axpdf-* > SHA256SUMS && cat SHA256SUMS)
+          tools/release/notes.sh "$TAG" > notes.md
+          gh release create "$TAG" --verify-tag --title "AxPDF ${TAG#v}" --prerelease --notes-file notes.md dist/*

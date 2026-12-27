@@ -7,14 +7,19 @@ mod dialog;
 mod field;
 mod find;
 mod layout;
+mod organise;
 mod panels;
 mod printing;
+mod rescue;
 mod ribbon;
 mod settings;
+mod split;
 mod theme;
 mod tiles;
 mod tools;
 mod view;
+#[cfg(all(test, target_os = "macos"))]
+mod pictures;
 #[cfg(test)]
 mod window_tests;
 
@@ -22,6 +27,7 @@ use gpui::*;
 use std::path::PathBuf;
 
 fn main() {
+    settings::log_faults();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let (tx, asked) = async_channel::unbounded::<Vec<String>>();
     let app = gpui_platform::application().with_assets(theme::Assets);
@@ -32,7 +38,7 @@ fn main() {
         field::bind(cx);
         commands::bind(cx);
         cx.set_menus(commands::menus());
-        let window = app::open_window(cx, files);
+        let window = app::open_window(cx, files, true);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

@@ -10,7 +10,6 @@ use axpdf_document::ops::inspect::Inspector;
 use gpui::{prelude::*, *};
 
 const WIDTH: f32 = 236.;
-const THUMB: f32 = 128.;
 
 fn stripe(selected: bool, c: Colors) -> Div {
     div().px_2().py_1().rounded_md().when(selected, |d| d.bg(c.brand_soft))
@@ -28,6 +27,8 @@ impl Main {
                 .child(div().id(("tab-close", t.id as usize)).p_1().rounded_sm().hover(|s| s.bg(c.press)).child(icon("dismiss_16", 12., c.muted))
                     .on_click(cx.listener(move |m, _, w, cx| { cx.stop_propagation(); m.close_tab(i, w, cx) })))
                 .on_click(cx.listener(move |m, _, w, cx| m.select_tab(i, w, cx)))
+                .drag_over::<crate::organise::PagesDrag>(move |s, _, _, _| s.bg(c.brand_soft))
+                .on_drop(cx.listener({ let to = t.id; move |m, d: &crate::organise::PagesDrag, w, cx| m.pages_to_tab(d.0, d.1.clone(), to, w, cx) }))
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |m, _, w, cx| m.close_tab(i, w, cx)))
         }).collect::<Vec<_>>();
         div().h(px(32.)).flex_none().flex().items_end().gap_1().px_2().pt_1().bg(c.title).children(tabs)
@@ -62,7 +63,7 @@ impl Main {
                 }
             };
             Some(div().w(px(WIDTH)).flex_none().h_full().flex().flex_col().bg(c.surface).border_r_1().border_color(c.line)
-                .child(div().px_3().py_2().font_weight(FontWeight::SEMIBOLD).child(title)).child(div().flex_1().min_h_0().child(inner)))
+                .child(div().px_3().py_2().font_weight(FontWeight::SEMIBOLD).child(title)).when(title == "Comments", |d| d.child(self.comment_tools(c, cx))).when(title == "Bookmarks", |d| d.child(self.bookmark_tools(c))).child(div().flex_1().min_h_0().child(inner)))
         };
         let _ = window;
         Some(div().h_full().flex().flex_none().child(rail).children(body).into_any_element())
@@ -76,28 +77,8 @@ impl Main {
         let Some(t) = self.tab() else { return div().into_any_element() };
         let n = t.layout.pages();
         uniform_list("thumbs", n, cx.processor(move |m, range: std::ops::Range<usize>, _, cx| {
-            let Some(t) = m.tab() else { return vec![] };
-            let (now, sizes) = (t.page(), t.layout.sizes().to_vec());
-            let this = cx.entity();
-            range.filter(|p| *p < sizes.len()).map(|p| {
-                let s = sizes[p];
-                let k = THUMB / s.w.max(s.h).max(1.0);
-                let this = this.clone();
-                let label = m.doc().and_then(|d| d.page_label(p)).unwrap_or_else(|| (p + 1).to_string());
-                div().id(("thumb", p)).w_full().h(px(THUMB + 32.)).flex().flex_col().items_center().justify_center().gap_1().cursor_pointer()
-                    .child(div().p(px(3.)).rounded_sm().bg(if p == now { c.brand } else { c.surface })
-                        .child(div().w(px(s.w * k)).h(px(s.h * k)).bg(c.field).border_1().border_color(c.line).child(canvas(|_, _, _| (), move |b, _, window, cx| {
-                            this.update(cx, |m, _| {
-                                let Some(doc) = m.doc().cloned() else { return };
-                                let theme = m.page_theme();
-                                let mut jobs = std::mem::take(&mut m.thumbs);
-                                m.tiles.thumb(&doc, p, (s.w, s.h), b, theme, window, &mut jobs);
-                                m.thumbs = jobs;
-                            });
-                        }).size_full())))
-                    .child(div().text_color(if p == now { c.brand } else { c.muted }).child(label))
-                    .on_click(cx.listener(move |m, _, _, cx| m.go_to(p, None, true, cx)))
-            }).collect()
+            let n = m.tab().map_or(0, |t| t.layout.pages());
+            range.filter(|p| *p < n).map(|p| div().w_full().flex().justify_center().child(m.thumb_cell(p, c, cx))).collect()
         })).size_full().track_scroll(&self.list).into_any_element()
     }
 
@@ -121,7 +102,7 @@ impl Main {
         let mut list = vec![];
         rows(&o, 0, &mut 0, true, &closed, &mut list);
         let list: Vec<_> = list.into_iter().map(|(n, d, i)| (n, d, SharedString::from(i.title.clone()), !i.children.is_empty(), i.page, i.top, i.action.clone())).collect();
-        uniform_list("outline", list.len(), cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+        uniform_list("outline", list.len(), cx.processor(move |m, range: std::ops::Range<usize>, _, cx| {
             range.map(|r| {
                 let (n, depth, title, kids, page, top, action) = list[r].clone();
                 let shut = closed.contains(&n);
@@ -133,16 +114,38 @@ impl Main {
                             cx.notify();
                         }))))
                     .child(div().flex_1().min_w_0().truncate().child(title))
-                    .on_click(cx.listener(move |m, _, w, cx| match (page, &action) {
-                        (Some(p), _) => m.go_to(p, top.map(f64::from), true, cx),
-                        (_, Some(a)) => m.follow(a, w, cx),
-                        _ => {}
+                    .when(m.tab().is_some_and(|t| t.mark == Some(n)), |d| d.bg(c.brand_soft))
+                    .on_click(cx.listener(move |m, _, w, cx| {
+                        if let Some(t) = m.tab_mut() { t.mark = Some(n) }
+                        cx.notify();
+                        match (page, &action) {
+                            (Some(p), _) => m.go_to(p, top.map(f64::from), true, cx),
+                            (_, Some(a)) => m.follow(a, w, cx),
+                            _ => {}
+                        }
                     }))
             }).collect::<Vec<_>>()
         })).size_full().into_any_element()
     }
 
     fn results(&mut self, c: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let Some(f) = self.tab().map(|t| &t.find) else { return div().into_any_element() };
+        let n = f.kept();
+        // Other open documents with matches, when all of them are searched.
+        let others: Vec<_> = self.tabs.iter().enumerate().filter(|(i, t)| self.settings.find_all && *i != self.at && t.find.open).map(|(i, t)| (i, t.name.clone(), t.find.count, t.find.running)).collect();
+        if !others.is_empty() {
+            let rows = others.into_iter().map(|(i, name, n, run)| {
+                div().id(("other", i)).h(px(26.)).px_3().flex().items_center().gap_2().cursor_pointer().hover(|s| s.bg(c.hover)).child(div().flex_1().truncate().child(name)).child(div().text_color(c.muted).child(format!("{n}{}", if run { "…" } else { "" })))
+                    .on_click(cx.listener(move |m, _, w, cx| m.select_tab(i, w, cx)))
+            }).collect::<Vec<_>>();
+            let here = self.hits(c, cx);
+            return div().size_full().flex().flex_col().child(div().id("others").max_h(px(160.)).overflow_y_scroll().border_b_1().border_color(c.line).children(rows)).child(div().flex_1().min_h_0().child(here)).into_any_element();
+        }
+        let _ = n;
+        self.hits(c, cx)
+    }
+
+    fn hits(&mut self, c: Colors, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = self.tab().map(|t| &t.find) else { return div().into_any_element() };
         let n = f.kept();
         if n == 0 {
@@ -161,24 +164,39 @@ impl Main {
         })).size_full().into_any_element()
     }
 
+    fn comment_tools(&self, c: Colors, cx: &mut Context<Self>) -> Div {
+        let (by, show) = (self.settings.comments_by, self.settings.comments_show);
+        let row = |of: [&'static str; 3], at: usize, show_row: bool, cx: &mut Context<Self>| {
+            div().flex().gap_1().children(of.into_iter().enumerate().map(|(i, name)| {
+                div().id(name).px_2().rounded_md().cursor_pointer().text_size(px(11.)).bg(if i == at { c.brand_soft } else { c.surface }).hover(|s| s.bg(c.hover)).child(name)
+                    .on_click(cx.listener(move |m, _, _, cx| if show_row { m.arrange_comments(by, i, cx) } else { m.arrange_comments(i, show, cx) }))
+            }).collect::<Vec<_>>())
+        };
+        div().px_2().pb_1().flex().flex_col().gap_1().child(row(crate::tools::SHOW, show, true, cx)).child(row(crate::tools::SORT, by, false, cx))
+    }
+
     fn comments(&mut self, c: Colors, cx: &mut Context<Self>) -> AnyElement {
         self.gather(cx);
         let Some(list) = self.tab().and_then(|t| t.comments.clone()) else { return Self::empty(c, "Reading…") };
         if list.is_empty() {
-            return Self::empty(c, "No comments yet. Use the Comment tab to add some.");
+            return Self::empty(c, if self.settings.comments_show == 0 { "No comments yet. Use the Comment tab to add some." } else { "No comments of this kind." });
         }
         uniform_list("comments", list.len(), cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
             range.map(|i| {
-                let (page, a) = list[i].clone();
+                let (page, a, reply, status) = (list[i].page, list[i].annot.clone(), list[i].reply, list[i].status.clone());
                 let kind = match a.subtype.as_str() { "Text" => "Note", "FreeText" => "Text box", "StrikeOut" => "Strikethrough", "Square" => "Rectangle", "Circle" => "Ellipse", "Ink" => "Drawing", s => s }.to_string();
+                let kind = if reply { "Reply".into() } else { kind };
                 let words = a.contents.clone().filter(|w| !w.trim().is_empty()).unwrap_or_else(|| kind.clone()).replace('\n', " ");
                 let color = a.color.map_or(c.muted, |k| crate::view::rgb3(k.map(f64::from)));
-                div().id(("comment", i)).h(px(48.)).px_3().py_1().flex().items_center().gap_2().cursor_pointer().hover(|s| s.bg(c.hover))
+                div().id(("comment", i)).h(px(48.)).pr_3().pl(px(if reply { 30. } else { 12. })).py_1().flex().items_center().gap_2().cursor_pointer().hover(|s| s.bg(c.hover))
                     .child(div().size(px(10.)).flex_none().rounded_full().bg(color))
                     .child(div().flex_1().min_w_0().child(div().truncate().child(words)).child(div().truncate().text_color(c.muted).text_size(px(11.)).child(format!("Page {} · {}{}", page + 1, kind, a.author.as_ref().map_or(String::new(), |w| format!(" · {w}"))))))
+                    .children(status.map(|s| div().flex_none().px_1().rounded_sm().bg(c.brand_soft).text_size(px(10.)).child(s)))
                     .on_click(cx.listener(move |m, _, _, cx| {
                         m.reveal(page, a.rect.map(f64::from), cx);
-                        m.pick_index(page, a.clone(), cx);
+                        if !reply {
+                            m.pick_index(page, a.clone(), cx);
+                        }
                     }))
             }).collect::<Vec<_>>()
         })).size_full().into_any_element()

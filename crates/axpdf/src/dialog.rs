@@ -45,11 +45,11 @@ impl Value {
 
 pub struct Dialog {
     title: SharedString,
-    rows: Vec<Row>,
+    pub rows: Vec<Row>,
     /// The first is the main one, run by Enter.
     buttons: Vec<SharedString>,
     act: Act,
-    wrong: Option<String>,
+    pub wrong: Option<String>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }

@@ -7,6 +7,7 @@ pub mod printing;
 pub mod recovery;
 mod session;
 mod worker;
+pub mod xfdf;
 
 pub use reader_core as core;
 pub use reader_ops as ops;

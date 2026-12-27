@@ -2,7 +2,8 @@
 //! what is there.
 
 use crate::app::Main;
-use crate::commands::Tool;
+use crate::commands::{Cmd, Tool};
+use axpdf_document::core::measure::AnnotStatus;
 use crate::theme::Colors;
 use crate::view::rgb3;
 use axpdf_document::Changed;
@@ -36,6 +37,7 @@ pub enum What {
     Box([f64; 4]),
     /// Change the words of the comment picked.
     Words(usize),
+    Reply(usize),
 }
 
 /// The small card a comment's words are typed in.
@@ -82,7 +84,7 @@ impl Draft {
         let (Some(a), Some(b)) = (self.points.first(), self.points.last()) else { return };
         let mut path = PathBuilder::stroke(width);
         match self.tool {
-            Tool::Rect | Tool::TextBox => {
+            Tool::Rect | Tool::TextBox | Tool::Crop => {
                 let r = corners(*a, *b);
                 let r = Bounds::from_corners(at(&[r[0], r[1]]), at(&[r[2], r[3]]));
                 return window.paint_quad(outline(r, color, BorderStyle::Solid).border_widths(if self.tool == Tool::Rect { width } else { px(1.) }));
@@ -130,6 +132,54 @@ fn is_comment(a: &PageAnnot) -> bool {
     !matches!(a.subtype.as_str(), "Link" | "Widget" | "Popup" | "TrapNet" | "PrinterMark") && a.reply_to.is_none()
 }
 
+/// A line of the comment list.
+pub struct Line {
+    pub page: usize,
+    pub annot: PageAnnot,
+    pub reply: bool,
+    pub status: Option<String>,
+}
+
+pub const SORT: [&str; 3] = ["Page", "Newest", "Author"];
+pub const SHOW: [&str; 3] = ["All", "Open", "Settled"];
+
+/// What reviewers last said of comment `a`: on itself, or as a reply that only carries a verdict.
+pub fn status_of(a: &PageAnnot, all: &[PageAnnot]) -> Option<String> {
+    let said = all.iter().filter(|r| r.reply_to == Some(a.index)).filter_map(|r| r.state.clone()).next_back();
+    said.or_else(|| a.state.clone()).filter(|s| matches!(s.as_str(), "Accepted" | "Rejected" | "Completed" | "Cancelled"))
+}
+
+/// The words answering comment `index`, replies to replies included.
+pub fn replies_to(index: usize, all: &[PageAnnot]) -> Vec<&PageAnnot> {
+    let root = |a: &PageAnnot| {
+        let mut to = a.reply_to;
+        // A damaged file can have them answer each other in a ring.
+        for _ in 0..50 {
+            match to.and_then(|i| all.iter().find(|b| b.index == i)).and_then(|b| b.reply_to) {
+                Some(up) => to = Some(up),
+                None => break,
+            }
+        }
+        to
+    };
+    all.iter().filter(|a| a.reply_to.is_some() && a.state.is_none() && root(a) == Some(index)).collect()
+}
+
+fn lines(pages: Vec<(usize, std::sync::Arc<[PageAnnot]>)>, by: usize, show: usize) -> Vec<Line> {
+    let mut roots: Vec<(usize, &[PageAnnot], &PageAnnot, Option<String>)> = pages.iter().flat_map(|(p, all)| all.iter().filter(|a| is_comment(a)).map(|a| (*p, &**all, a, status_of(a, all)))).filter(|r| show == 0 || (show == 2) == r.3.is_some()).collect();
+    match by {
+        1 => roots.sort_by(|a, b| b.2.modified.cmp(&a.2.modified)),
+        2 => roots.sort_by_key(|r| r.2.author.as_ref().map(|a| a.to_lowercase())),
+        _ => roots.sort_by(|a, b| (a.0, a.2.rect[1] as i32, a.2.rect[0] as i32).cmp(&(b.0, b.2.rect[1] as i32, b.2.rect[0] as i32))),
+    }
+    let mut out = vec![];
+    for (page, all, a, status) in roots {
+        out.push(Line { page, annot: a.clone(), reply: false, status });
+        out.extend(replies_to(a.index, all).into_iter().map(|r| Line { page, annot: r.clone(), reply: true, status: None }));
+    }
+    out
+}
+
 impl Main {
     pub fn author(&self) -> Option<String> {
         Some(self.settings.author.clone()).filter(|a| !a.is_empty())
@@ -165,16 +215,18 @@ impl Main {
 
     /// Read every comment of the document for the panel, once for each change.
     pub fn gather(&mut self, cx: &mut Context<Self>) {
+        let (by, show) = (self.settings.comments_by, self.settings.comments_show);
         let Some(t) = self.tab_mut().filter(|t| t.comments.is_none() && !t.gathering) else { return };
         let Some(s) = &t.snap else { return };
         t.gathering = true;
         let (id, revision, doc, n) = (t.id, s.revision, s.doc.clone(), t.layout.pages());
-        let read = cx.background_executor().spawn(async move { (0..n).flat_map(|p| doc.annots(p).iter().filter(|a| is_comment(a)).map(|a| (p, a.clone())).collect::<Vec<_>>()).collect::<Vec<_>>() });
+        let read = cx.background_executor().spawn(async move { lines((0..n).map(|p| (p, doc.annots(p))).filter(|a| !a.1.is_empty()).collect(), by, show) });
         cx.spawn(async move |this, cx| {
             let list = std::sync::Arc::new(read.await);
             let _ = this.update(cx, |m, cx| {
+                let same = (m.settings.comments_by, m.settings.comments_show) == (by, show);
                 if let Some(t) = m.by_id(id).filter(|t| t.snap.as_ref().is_some_and(|s| s.revision == revision)) {
-                    t.comments = Some(list);
+                    t.comments = same.then_some(list);
                     t.gathering = false;
                     cx.notify();
                 }
@@ -238,6 +290,13 @@ impl Main {
                 }
                 return self.open_card(Card { page: d.page, at: [r[0], r[3]], what: What::Box(r) }, "", window, cx);
             }
+            if d.tool == Tool::Crop {
+                let r = corners(d.points[0], *d.points.last().expect("one at least"));
+                if r[2] - r[0] > 10.0 && r[3] - r[1] > 10.0 {
+                    self.ask_crop(d.page, r, window, cx);
+                }
+                return;
+            }
             if let Some(shape) = d.shape() {
                 let m = self.markup(shape);
                 self.add_markup(d.page, m, cx);
@@ -295,6 +354,56 @@ impl Main {
         }, cx);
     }
 
+    /// Show the comment list another way.
+    pub fn arrange_comments(&mut self, by: usize, show: usize, cx: &mut Context<Self>) {
+        (self.settings.comments_by, self.settings.comments_show) = (by, show);
+        self.settings.save();
+        self.tabs.iter_mut().for_each(|t| t.comments = None);
+        cx.notify();
+    }
+    pub fn set_status(&mut self, page: usize, index: usize, status: AnnotStatus, cx: &mut Context<Self>) {
+        self.edit(Changed::Pages(vec![page]), move |s| {
+            let a = comment(s.editor()?, page, index)?;
+            let (_, date) = stamp();
+            s.apply(Op::SetAnnotMeta { page, annot: a.annot, status: Some(status), subject: None, contents: None, date }).map(drop)
+        }, cx);
+    }
+    pub fn reply(&mut self, page: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = self.tab().and_then(|t| t.picked.as_ref()).map(|k| k.annot.clone()) else { return };
+        self.open_card(Card { page, at: [a.rect[0] as f64, a.rect[3] as f64], what: What::Reply(index) }, "", window, cx);
+    }
+
+    pub fn share_comments(&mut self, c: Cmd, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let name = self.tab().map_or(String::new(), |t| t.name.trim_end_matches(".pdf").to_string());
+        let write = |to: &std::path::Path, b: &[u8]| axpdf_document::ops::pdf::durable::write(to, b).map_err(|e| Error::new(ErrorKind::Io, e.to_string()));
+        match c {
+            _ if self.tab().is_none() => return false,
+            Cmd::ExportComments => self.ask_where(format!("{name} comments.xfdf"), window, cx, move |m, to, _, cx| m.work("Exporting comments", move |s| {
+                let (xml, n) = s.comments_out()?;
+                write(&to, xml.as_bytes())?;
+                Ok(format!("Saved {n} comments. Stamps and attached files aren't included."))
+            }, cx)),
+            Cmd::ImportComments => self.ask_files("Import", false, window, cx, |m, mut f, _, cx| {
+                let (Some(f), post) = (f.pop(), m.post.clone()) else { return };
+                m.edit(Changed::All, move |s| {
+                    let xml = std::fs::read_to_string(&f).map_err(|e| Error::new(ErrorKind::Io, e.to_string()))?;
+                    let (n, skipped) = s.comments_in(&xml)?;
+                    let _ = post.try_send(Box::new(move |m, _, cx| m.say(if skipped > 0 { format!("Added {n} comments. {skipped} couldn't be added: their page isn't here, or their kind isn't known.") } else { format!("Added {n} comments") }, skipped > 0, cx)));
+                    Ok(())
+                }, cx);
+            }),
+            Cmd::CommentSummary => self.ask_where(format!("{name} comments.pdf"), window, cx, move |m, to, _, cx| m.work("Making the summary", move |s| {
+                use axpdf_document::ops::edit::markup_summary::{export_markup_summary_pdf, extract_all_markups, write_markups_csv};
+                let rows = extract_all_markups(s.editor()?)?;
+                let table = to.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+                write(&to, &if table { write_markups_csv(&rows).into_bytes() } else { export_markup_summary_pdf(&rows, &name)? })?;
+                Ok(format!("Saved a summary of {} comments", rows.len()))
+            }, cx)),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn delete_picked(&mut self, cx: &mut Context<Self>) {
         if let Some(k) = self.tab().and_then(|t| t.picked.clone()) {
             self.delete_comment(k.page, k.index, cx);
@@ -340,6 +449,15 @@ impl Main {
                 }).map(drop)
             }, cx),
             _ if words.is_empty() => {}
+            What::Reply(index) => {
+                let m = Markup { contents: Some(words), flags: Some(axpdf_document::xfdf::REPLY), ..self.markup(Shape::Note(c.at)) };
+                self.edit(Changed::Pages(vec![page]), move |s| {
+                    let a = comment(s.editor()?, page, index)?;
+                    let (id, date) = stamp();
+                    let markup = Markup { shape: Shape::Note([a.rect[0], a.rect[1]]), in_reply_to: Some(a.annot), ..m };
+                    s.apply(Op::AddMarkup { page, markup, id, date }).map(drop)
+                }, cx);
+            }
             What::Note => {
                 let m = Markup { contents: Some(words), color: [1.0, 0.8, 0.2], ..self.markup(Shape::Note(c.at)) };
                 self.add_markup(page, m, cx);
@@ -384,11 +502,22 @@ impl Main {
         let k = t.picked.as_ref().filter(|k| !k.moved() && self.drag.is_none())?;
         let (page, index) = (k.page, k.index);
         let words = k.annot.contents.clone().unwrap_or_default();
+        let (replies, status) = t.facts.get(&page).map_or((vec![], None), |f| (replies_to(index, &f.annots).into_iter().cloned().collect(), status_of(&k.annot, &f.annots)));
+        let verdicts = [("Open", AnnotStatus::None), ("Accepted", AnnotStatus::Accepted), ("Rejected", AnnotStatus::Rejected), ("Completed", AnnotStatus::Completed)].map(|(name, s)| {
+            let on = status.as_deref().unwrap_or("Open") == name;
+            div().id(name).px_2().rounded_md().cursor_pointer().text_size(px(11.)).border_1().border_color(if on { c.brand } else { c.line }).bg(if on { c.brand_soft } else { c.field }).child(name)
+                .on_click(cx.listener(move |m, _, _, cx| if !on { m.set_status(page, index, s, cx) }))
+        });
         Some(
             frame(place(page, [k.annot.rect[0] as f64, k.annot.rect[3] as f64]))
                 .children(k.annot.author.clone().map(|a| div().text_color(c.muted).child(a)))
                 .when(!words.is_empty(), |d| d.child(div().id("words").max_h(px(160.)).overflow_y_scroll().child(words)))
+                .when(!replies.is_empty(), |d| d.child(div().id("replies").max_h(px(140.)).overflow_y_scroll().flex().flex_col().gap_1().children(replies.into_iter().map(|r| {
+                    div().pl_2().border_l_2().border_color(c.line).children(r.author.map(|a| div().text_color(c.muted).text_size(px(11.)).child(a))).child(r.contents.unwrap_or_default())
+                }))))
+                .child(div().flex().flex_wrap().gap_1().children(verdicts))
                 .child(div().flex().gap_2()
+                    .child(button("reply", "Reply", true).on_click(cx.listener(move |m, _, w, cx| m.reply(page, index, w, cx))))
                     .child(button("words-edit", "Edit text", false).on_click(cx.listener(move |m, _, w, cx| m.edit_words(page, index, w, cx))))
                     .child(button("comment-delete", "Delete", false).on_click(cx.listener(move |m, _, _, cx| m.delete_comment(page, index, cx)))))
                 .into_any_element(),
