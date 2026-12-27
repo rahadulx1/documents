@@ -102,7 +102,7 @@ pub fn tip(name: SharedString, keys: Option<String>) -> impl Fn(&mut Window, &mu
 
 impl Main {
     /// Whether a command can run now, and whether it is on.
-    fn state(&self, c: Cmd) -> (bool, bool) {
+    pub fn state(&self, c: Cmd) -> (bool, bool) {
         let t = self.tab();
         let s = t.and_then(|t| t.snap.as_ref());
         let open = s.is_some();
@@ -204,6 +204,11 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub fn place_of(tab: &str) -> usize {
+    TABS.iter().position(|t| t.0 == tab).unwrap()
 }
 
 /// Every button there is, for the tests.

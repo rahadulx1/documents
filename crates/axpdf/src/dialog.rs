@@ -56,6 +56,10 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    #[cfg(test)]
+    pub fn title(&self) -> &SharedString {
+        &self.title
+    }
     /// `act` gets the button pressed. Cancel (and Escape) only close.
     pub fn new(title: impl Into<SharedString>, buttons: &[&'static str], act: impl Fn(&mut Main, usize, Vec<Value>, &mut Window, &mut Context<Main>) -> Said + 'static, cx: &mut Context<Main>) -> Dialog {
         Dialog { title: title.into(), rows: vec![], buttons: buttons.iter().map(|b| (*b).into()).collect(), act: Box::new(act), wrong: None, focus: cx.focus_handle(), _subs: vec![] }

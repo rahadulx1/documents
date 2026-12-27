@@ -879,6 +879,114 @@ fn the_mouse_leaves_the_keyboard_on_the_page(cx: &mut TestAppContext) {
 }
 
 
+/// Everything that shows whether a button did something.
+fn looks(w: &mut Win) -> String {
+    let windows = w.cx.windows().len();
+    let url = w.cx.opened_url();
+    let asked = (w.cx.did_prompt_for_paths(), w.cx.did_prompt_for_new_path());
+    let full = w.cx.update(|w, _| w.is_fullscreen());
+    let clip = w.cx.read_from_clipboard().and_then(|c| c.text());
+    w.main.read_with(w.cx, |m, _| {
+        let t = m.tab();
+        let s = t.and_then(|t| t.snap.as_ref());
+        format!("{windows} {url:?} {asked:?} {full} {clip:?} {:?} {:?} {:?} {} {} {} {:?} {:?} {:?} {:?} {:?}",
+            m.dialog.as_ref().map(|d| d.title().clone()), m.tool, m.panel, m.grid, m.split.is_some(), m.tabs.len(),
+            m.toast.as_ref().map(|t| (t.0.clone(), t.2)), m.pad.is_some(), (m.settings.mode, m.settings.dark_pages, m.settings.sidebar, m.settings.highlight_fields, m.replacing, m.filling.is_some()),
+            t.map(|t| (t.zoom.to_string(), t.fit, t.page(), t.layout.spread(), t.find.open, t.marks.len(), t.busy, t.content.held.is_some())),
+            s.map(|s| (s.modified, s.can_undo, s.can_redo, s.revision)))
+    })
+}
+
+/// Every button of the ribbon, each where it can be pressed, does something that shows. What is
+/// left out needs a printer, a scanner or a protected document.
+#[gpui::test]
+fn every_button_does_something(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.pdf");
+    std::fs::copy(form_file(dir.path()), &path).unwrap();
+    let mut s = Session::open(&path, None).ok().unwrap();
+    s.apply(Op::InsertBlank { at: 1, count: 2, size: [595.0, 842.0] }).unwrap();
+    s.apply(Op::AddText { page: 1, item: TextBox { text: "Some words. And more.".into(), rect: [72.0, 72.0, 500.0, 120.0], font: FontSpec::Standard(StandardFont::Helvetica), size: 24.0, ..Default::default() } }).unwrap();
+    let mut png = std::io::Cursor::new(vec![]);
+    image::GrayImage::from_pixel(20, 10, image::Luma([90])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    s.add_image(1, [100.0, 300.0, 300.0, 400.0], axpdf_document::ops::edit::picture::ImageData { name: "a.png".into(), bytes: std::sync::Arc::new(png.into_inner()) }).unwrap();
+    use axpdf_document::ops::edit::draw::{DrawItem, PaintStyle, ShapeCmd};
+    let style = PaintStyle { fill: Some([0.2, 0.4, 0.8]), ..Default::default() };
+    s.apply(Op::Draw { page: 1, items: vec![DrawItem { shape: ShapeCmd::Rect { rect: [100.0, 500.0, 300.0, 600.0], radius: 0.0 }, style, rotate_deg: 0.0, clip_rect: None, under: false, ocg: None }] }).unwrap();
+    s.save(None, SaveKind::Normal).unwrap();
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.facts(0);
+    let mut idle = vec![];
+    let mut n = 0;
+    for (tab, name, c) in crate::ribbon::buttons() {
+        if matches!(c, Cmd::Print | Cmd::Scan | Cmd::RemovePassword) { continue }
+        n += 1;
+        w.main.update(w.cx, |m, cx| { m.ribbon = crate::ribbon::place_of(tab); cx.notify() });
+        // Where it can be pressed, and isn't on already.
+        let held = |w: &mut Win, tool: Tool, y: f64| {
+            w.run(Cmd::Use(tool));
+            w.run(Cmd::FitPage);
+            w.run(Cmd::First);
+            if tool == Tool::Edit { w.run(Cmd::Next) }
+            w.until("the parts are read", move |m| m.tab().is_some_and(|t| t.busy.is_none() && t.content.parts.contains_key(&usize::from(tool == Tool::Edit))));
+            let at = if tool == Tool::Edit { w.at(1, 150.0, y) } else { w.at(0, 180.0, 160.0) };
+            click(w, at);
+            assert_eq!(w.main.read_with(w.cx, |m, _| m.held().len()), 1, "{name}: nothing to try it on");
+        };
+        match c {
+            Cmd::Save | Cmd::Undo => w.run(Cmd::RotateLeft),
+            Cmd::Redo => { w.run(Cmd::RotateLeft); w.run(Cmd::Undo) }
+            Cmd::Bold | Cmd::Italic | Cmd::Bigger | Cmd::Smaller | Cmd::AlignLeft | Cmd::AlignCenter | Cmd::AlignRight | Cmd::SplitText | Cmd::JoinText | Cmd::Copy | Cmd::TextLook | Cmd::LineUp => held(&mut w, Tool::Edit, 86.0),
+            Cmd::TurnPicture | Cmd::CropPicture | Cmd::ReplacePicture | Cmd::SavePicture => held(&mut w, Tool::Edit, 350.0),
+            Cmd::ToFront | Cmd::ToBack => held(&mut w, Tool::Edit, 550.0),
+            Cmd::FieldSetup | Cmd::DuplicateField => held(&mut w, Tool::Form, 0.0),
+            Cmd::Use(Tool::Select) => w.run(Cmd::Use(Tool::Hand)),
+            Cmd::FitWidth => w.run(Cmd::FitPage),
+            Cmd::FitPage | Cmd::ActualSize => w.run(Cmd::FitWidth),
+            Cmd::Spread(Spread::One) => w.run(Cmd::Spread(Spread::Two)),
+            Cmd::Spread(_) => w.run(Cmd::Spread(Spread::One)),
+            Cmd::First => w.run(Cmd::Last),
+            Cmd::Last => w.run(Cmd::First),
+            Cmd::Back => { w.run(Cmd::First); w.run(Cmd::Last) }
+            Cmd::Forward => { w.run(Cmd::First); w.run(Cmd::Last); w.run(Cmd::Back) }
+            Cmd::Theme(m) => w.run(Cmd::Theme(if m == crate::theme::Mode::Dark { crate::theme::Mode::Light } else { crate::theme::Mode::Dark })),
+            Cmd::Show(_) => w.run(Cmd::Show(Panel::Pages)),
+            Cmd::RedactApply | Cmd::RedactClear => w.main.update(w.cx, |m, _| m.tab_mut().unwrap().marks.push((1, [70.0, 70.0, 200.0, 100.0]))),
+            Cmd::NewFromClipboard => w.cx.write_to_clipboard(ClipboardItem::new_string("Words copied elsewhere".into())),
+            _ => {}
+        }
+        w.main.update(w.cx, |m, _| m.toast = None);
+        assert!(w.main.read_with(w.cx, |m, _| m.state(c).0), "{tab}, {name}: can't be pressed");
+        let before = looks(&mut w);
+        w.cx.dispatch_action(Run(c));
+        w.idle();
+        // Some answer from a thread of their own, a little later.
+        for _ in 0..500 {
+            if looks(&mut w) != before { break }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            w.idle();
+        }
+        if looks(&mut w) == before { idle.push(format!("{tab}, {name}")) }
+        // Back to how it was.
+        if w.cx.did_prompt_for_paths() { w.cx.simulate_path_prompt_response(|_| None) }
+        if w.cx.did_prompt_for_new_path() { w.cx.simulate_new_path_selection(|_| None) }
+        for _ in 0..3 {
+            while w.main.read_with(w.cx, |m, _| m.dialog.is_some()) { w.main.update_in(w.cx, |m, w, cx| m.close_dialog(w, cx)) }
+            w.run(Cmd::Escape);
+        }
+        if w.cx.update(|w, _| w.is_fullscreen()) { w.run(Cmd::FullScreen) }
+        for (on, c) in w.main.read_with(w.cx, |m, _| [(m.split.is_some(), Cmd::SplitView), (m.grid, Cmd::Organise)]) { if on { w.run(c) } }
+        while w.main.read_with(w.cx, |m, _| m.tabs.len()) > 1 {
+            w.main.update_in(w.cx, |m, w, cx| { let at = m.at; m.close_tab(at, w, cx); if m.dialog.is_some() { m.press(1, w, cx) } });
+            w.idle();
+        }
+        w.main.update(w.cx, |m, _| m.tab_mut().unwrap().marks.clear());
+        while w.main.read_with(w.cx, |m, _| m.tab().unwrap().snap.as_ref().unwrap().can_undo) { w.run(Cmd::Undo) }
+    }
+    assert!(n > 110, "{n}");
+    assert!(idle.is_empty(), "nothing shows for {idle:#?}");
+}
+
 /// The longest single thing done on the window's thread, and what it was.
 struct Held(std::time::Duration, &'static str);
 
