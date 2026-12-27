@@ -85,7 +85,7 @@ impl Draft {
         let (Some(a), Some(b)) = (self.points.first(), self.points.last()) else { return };
         let mut path = PathBuilder::stroke(width);
         match self.tool {
-            Tool::Rect | Tool::TextBox | Tool::Crop | Tool::CropPicture | Tool::Link | Tool::Redact | Tool::SignBox | Tool::NewField(_) => {
+            Tool::Rect | Tool::TextBox | Tool::Crop | Tool::Snapshot | Tool::CropPicture | Tool::Link | Tool::Redact | Tool::SignBox | Tool::NewField(_) => {
                 let r = corners(*a, *b);
                 let r = Bounds::from_corners(at(&[r[0], r[1]]), at(&[r[2], r[3]]));
                 return window.paint_quad(outline(r, color, BorderStyle::Solid).border_widths(if self.tool == Tool::Rect { width } else { px(1.) }));
@@ -247,16 +247,38 @@ impl Main {
         self.draft = Some(Draft { page, tool: self.tool, points: vec![at], color: self.settings.color, width: self.settings.width });
     }
 
+    /// Copy a part of a page as a picture, as sharp as print, whatever the zoom.
+    fn snapshot(&mut self, page: usize, r: [f64; 4], cx: &mut Context<Self>) {
+        let Some(doc) = self.doc().cloned() else { return };
+        let read = crate::task::aside(cx.background_executor(), async move {
+            crate::app::guarded(|| {
+                // A plan metres wide would otherwise be hundreds of megabytes.
+                let dpi = (6000.0 * 72.0 / (r[2] - r[0]).max(r[3] - r[1])).min(200.0);
+                let (png, w, h) = axpdf_document::export::images::render_page_image(&doc, page, dpi as f32, Some(r.map(|v| v as f32)), axpdf_document::export::images::PageImageFormat::Png, 100, &Default::default())?;
+                Ok::<_, axpdf_document::core::Error>((png, w, h))
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let got = read.await;
+            let _ = this.update(cx, |m, cx| match got {
+                Ok((png, w, h)) => {
+                    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                    m.say(format!("Copied as a picture, {w} × {h}"), false, cx);
+                }
+                Err(e) => m.say(format!("The picture couldn't be copied: {}", e.message), true, cx),
+            });
+        })
+        .detach();
+    }
+
     pub fn move_draft(&mut self, at: Point<Pixels>, straight: bool) {
         let v = self.view_size();
         if let Some(d) = self.draft.as_ref() {
             let page = d.page;
             let Some(t) = self.tab() else { return };
             let (r, size) = (t.layout.place(page, t.zoom, t.wide(v.0)), t.layout.sizes()[page]);
-            let q = [
-                ((f32::from(at.x - self.view.left()) as f64 + t.x - r.x) / t.zoom).clamp(0.0, size.w as f64),
-                ((f32::from(at.y - self.view.top()) as f64 + t.y - r.y) / t.zoom).clamp(0.0, size.h as f64),
-            ];
+            let q = t.layout.off(page, [(f32::from(at.x - self.view.left()) as f64 + t.x - r.x) / t.zoom, (f32::from(at.y - self.view.top()) as f64 + t.y - r.y) / t.zoom]);
+            let q = [q[0].clamp(0.0, size.w as f64), q[1].clamp(0.0, size.h as f64)];
             let d = self.draft.as_mut().expect("just seen");
             if d.tool == Tool::Ink {
                 return d.points.push(q);
@@ -302,6 +324,11 @@ impl Main {
                     Some(s) => self.add_measure(d.tool, d.page, s, cx),
                     None => {}
                 }
+                return;
+            }
+            if d.tool == Tool::Snapshot {
+                let r = corners(d.points[0], *d.points.last().expect("one at least"));
+                if r[2] - r[0] > 2.0 && r[3] - r[1] > 2.0 { self.snapshot(d.page, r, cx) }
                 return;
             }
             if d.tool == Tool::Crop {
@@ -522,6 +549,7 @@ impl Main {
         let v = self.view_size();
         let place = |page: usize, at: [f64; 2]| {
             let r = t.layout.place(page, t.zoom, t.wide(v.0));
+            let at = t.layout.on(page, [at[0], at[1], at[0], at[1]]);
             let (x, y) = (r.x + at[0] * t.zoom - t.x, r.y + at[1] * t.zoom - t.y + 8.0);
             (px(x.clamp(4.0, (v.0 - 300.0).max(4.0)) as f32), px(y.clamp(4.0, (v.1 - 160.0).max(4.0)) as f32))
         };

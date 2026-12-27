@@ -2,7 +2,7 @@
 //! images, and the window only places them. A page that changed keeps its old picture until the
 //! new one is ready.
 
-use crate::layout::Place;
+use crate::layout::{Place, Turn, turned_rect, unturned};
 use axpdf_document::core::{Document, PageRenderer, PageTheme, TILE, TileJob, TileKey, TileKind};
 use gpui::*;
 use std::collections::HashMap;
@@ -17,8 +17,11 @@ struct Shown {
     old: bool,
 }
 
+/// A tile, and the quarter turns its picture is kept with.
+type Key = (TileKey, Turn);
+
 struct Ready {
-    key: TileKey,
+    key: Key,
     image: Arc<RenderImage>,
     w: u32,
     h: u32,
@@ -30,12 +33,13 @@ const PREVIEW: f32 = 400.0;
 
 pub struct Tiles {
     renderer: Arc<PageRenderer>,
-    shown: HashMap<TileKey, Shown>,
+    shown: HashMap<Key, Shown>,
     bytes: usize,
     tick: u64,
-    wanted: Arc<Mutex<Vec<TileKey>>>,
+    wanted: Arc<Mutex<Vec<Key>>>,
     ready: mpsc::Receiver<Ready>,
-    asked: Vec<TileKey>,
+    /// Those of this frame shown turned.
+    turned: Vec<Key>,
     dead: Vec<Arc<RenderImage>>,
 }
 
@@ -43,7 +47,7 @@ impl Tiles {
     /// `wake` is called from another thread when tiles are ready to place.
     pub fn new(wake: impl Fn() + Send + 'static) -> Tiles {
         let renderer = Arc::new(PageRenderer::new(0, 64 << 20));
-        let wanted: Arc<Mutex<Vec<TileKey>>> = Default::default();
+        let wanted: Arc<Mutex<Vec<Key>>> = Default::default();
         let (ring, rung) = mpsc::channel::<()>();
         let ring = Mutex::new(ring);
         renderer.set_notify(move || {
@@ -59,7 +63,9 @@ impl Tiles {
                     let Some(r) = r.upgrade() else { return };
                     let keys = w.lock().unwrap().clone();
                     let mut any = false;
-                    for key in keys {
+                    for (i, &(key, _)) in keys.iter().enumerate() {
+                        // A tile is taken once, for every way round it is wanted.
+                        if keys[..i].iter().any(|k| k.0 == key) { continue }
                         let Some(t) = r.take(&key) else { continue };
                         let (w, h) = (t.bitmap.width, t.bitmap.height);
                         let mut d = t.bitmap.data;
@@ -70,11 +76,20 @@ impl Tiles {
                             q.swap(0, 2); // the window's pixels are blue first
                         }
                         let Some(buf) = image::RgbaImage::from_raw(w, h, d) else { continue };
-                        let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
-                        if tx.send(Ready { key, image, w, h }).is_err() {
-                            return;
+                        for k in keys[i..].iter().filter(|k| k.0 == key) {
+                            let buf = match k.1 {
+                                1 => image::imageops::rotate90(&buf),
+                                2 => image::imageops::rotate180(&buf),
+                                3 => image::imageops::rotate270(&buf),
+                                _ => buf.clone(),
+                            };
+                            let (w, h) = buf.dimensions();
+                            let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
+                            if tx.send(Ready { key: *k, image, w, h }).is_err() {
+                                return;
+                            }
+                            any = true;
                         }
-                        any = true;
                     }
                     if any {
                         wake();
@@ -82,7 +97,7 @@ impl Tiles {
                 }
             })
             .expect("a thread for tiles");
-        Tiles { renderer, shown: HashMap::new(), bytes: 0, tick: 0, wanted, ready, asked: vec![], dead: vec![] }
+        Tiles { renderer, shown: HashMap::new(), bytes: 0, tick: 0, wanted, ready, turned: vec![], dead: vec![] }
     }
 
     fn size(s: &Shown) -> usize {
@@ -95,11 +110,11 @@ impl Tiles {
 
     /// An edit replaced document `from` with `to`. `same(page)` says whether that page looks as it did.
     pub fn replace(&mut self, from: u64, to: u64, same: impl Fn(usize) -> bool) {
-        let keys: Vec<_> = self.shown.keys().filter(|k| k.doc == from).copied().collect();
+        let keys: Vec<_> = self.shown.keys().filter(|k| k.0.doc == from).copied().collect();
         for k in keys {
             let mut s = self.shown.remove(&k).expect("listed");
-            s.old |= !same(k.page as usize);
-            if let Some(gone) = self.shown.insert(TileKey { doc: to, ..k }, s) {
+            s.old |= !same(k.0.page as usize);
+            if let Some(gone) = self.shown.insert((TileKey { doc: to, ..k.0 }, k.1), s) {
                 self.drop_shown(gone);
             }
         }
@@ -107,7 +122,7 @@ impl Tiles {
     }
 
     pub fn forget(&mut self, doc: u64) {
-        let keys: Vec<_> = self.shown.keys().filter(|k| k.doc == doc).copied().collect();
+        let keys: Vec<_> = self.shown.keys().filter(|k| k.0.doc == doc).copied().collect();
         for k in keys {
             let s = self.shown.remove(&k).expect("listed");
             self.drop_shown(s);
@@ -118,7 +133,7 @@ impl Tiles {
     /// Start a frame: take in what is ready.
     pub fn begin(&mut self, window: &mut Window) {
         self.tick += 1;
-        self.asked.clear();
+        self.turned.clear();
         for i in self.dead.drain(..) {
             let _ = window.drop_image(i);
         }
@@ -131,7 +146,7 @@ impl Tiles {
         }
     }
 
-    fn place(&mut self, key: TileKey, at: Bounds<Pixels>, clip: Bounds<Pixels>, window: &mut Window) -> (bool, bool) {
+    fn place(&mut self, key: Key, at: Bounds<Pixels>, clip: Bounds<Pixels>, window: &mut Window) -> (bool, bool) {
         let Some(s) = self.shown.get_mut(&key) else { return (false, false) };
         s.used = self.tick;
         if at.intersects(&clip) {
@@ -146,35 +161,42 @@ impl Tiles {
 
     /// Draw `page` at `r` (from `origin`), and add to `jobs` what isn't ready.
     /// Returns whether everything on screen is sharp.
-    pub fn page(&mut self, doc: &Document, page: usize, r: Place, origin: Point<Pixels>, clip: Bounds<Pixels>, zoom: f64, theme: PageTheme, window: &mut Window, jobs: &mut Vec<TileJob>) -> bool {
+    pub fn page(&mut self, doc: &Document, page: usize, r: Place, turn: Turn, origin: Point<Pixels>, clip: Bounds<Pixels>, zoom: f64, theme: PageTheme, window: &mut Window, jobs: &mut Vec<TileJob>) -> bool {
         let sf = window.scale_factor();
         let (w, h) = ((r.w / zoom) as f32, (r.h / zoom) as f32);
+        let (w, h) = if turn % 2 == 1 { (h, w) } else { (w, h) };
         // Whole device pixels, or every tile is blurred by half a pixel.
         let snap = |v: f64| px(((v as f32) * sf).round() / sf);
         let o = point(origin.x + snap(r.x), origin.y + snap(r.y));
         let whole = Bounds::new(o, size(px(r.w as f32), px(r.h as f32)));
         window.paint_quad(fill(whole, { let [r, g, b, _] = theme.paper(); rgb(u32::from_be_bytes([0, r, g, b])) }));
         let pk = Self::preview_key(doc, page, w, h, theme);
-        if !self.place(pk, whole, clip, window).1 {
+        if !self.place((pk, turn), whole, clip, window).1 {
             jobs.push(TileJob { doc: doc.clone(), key: pk });
+            if turn != 0 { self.turned.push((pk, turn)) }
         }
         let scale = TileKey::quantize(zoom as f32 * sf) as f32 / 256.0;
         let t = TILE as f32 * (zoom as f32) / scale; // a tile's side in window pixels
         let (cols, rows) = (((w * scale).ceil() as u32).div_ceil(TILE).max(1), ((h * scale).ceil() as u32).div_ceil(TILE).max(1));
-        let range = |a: Pixels, b: Pixels, at: Pixels, n: u32| {
-            let first = (f32::from(a - at) / t).floor().max(0.0) as u32;
-            let last = (f32::from(b - at) / t).floor().max(0.0) as u32;
-            first..(last + 1).min(n)
+        // The page itself in window pixels, whole ones again, and what of it is in view.
+        let own = [w, h].map(|v| f32::from(snap(v as f64 * zoom)) as f64);
+        let seen = [clip.origin, clip.bottom_right()].map(|p| unturned(turn, own, [f32::from(p.x - o.x) as f64, f32::from(p.y - o.y) as f64]));
+        let range = |i: usize, n: u32| {
+            let (a, b) = (seen[0][i].min(seen[1][i]) as f32, seen[0][i].max(seen[1][i]) as f32);
+            (a / t).floor().max(0.0) as u32..((b / t).floor().max(0.0) as u32 + 1).min(n)
         };
         let mut sharp = true;
-        for row in range(clip.top(), clip.bottom(), o.y, rows) {
-            for col in range(clip.left(), clip.right(), o.x, cols) {
+        for row in range(1, rows) {
+            for col in range(0, cols) {
                 let k = TileKey::tile(doc.id(), page, scale, col, row).with_theme(theme).with_layers(doc.layer_generation());
-                let (tw, th) = self.shown.get(&k).map_or((0, 0), |s| (s.w, s.h));
+                let (tw, th) = self.shown.get(&(k, turn)).map_or((0, 0), |s| if turn % 2 == 1 { (s.h, s.w) } else { (s.w, s.h) });
                 let to_px = zoom as f32 / scale;
-                let at = Bounds::new(o + point(px(col as f32 * t), px(row as f32 * t)), size(px(tw as f32 * to_px), px(th as f32 * to_px)));
-                if !self.place(k, at, clip, window).1 {
+                let (x, y) = (col as f32 * t, row as f32 * t);
+                let q = turned_rect(turn, own, [x, y, x + tw as f32 * to_px, y + th as f32 * to_px].map(f64::from)).map(|v| px(v as f32));
+                let at = Bounds::from_corners(o + point(q[0], q[1]), o + point(q[2], q[3]));
+                if !self.place((k, turn), at, clip, window).1 {
                     sharp = false;
+                    if turn != 0 { self.turned.push((k, turn)) }
                     jobs.push(TileJob { doc: doc.clone(), key: k });
                 }
             }
@@ -185,7 +207,7 @@ impl Tiles {
     /// A small picture of a page, for the page list.
     pub fn thumb(&mut self, doc: &Document, page: usize, points: (f32, f32), at: Bounds<Pixels>, theme: PageTheme, window: &mut Window, jobs: &mut Vec<TileJob>) {
         let k = Self::preview_key(doc, page, points.0, points.1, theme);
-        if !self.place(k, at, at, window).1 {
+        if !self.place((k, 0), at, at, window).1 {
             jobs.push(TileJob { doc: doc.clone(), key: k });
         }
     }
@@ -193,7 +215,7 @@ impl Tiles {
     /// Ask for a page's small picture before it scrolls into view.
     pub fn ahead(&self, doc: &Document, page: usize, points: (f32, f32), theme: PageTheme, jobs: &mut Vec<TileJob>) {
         let k = Self::preview_key(doc, page, points.0, points.1, theme);
-        if !self.shown.get(&k).is_some_and(|s| !s.old) {
+        if !self.shown.get(&(k, 0)).is_some_and(|s| !s.old) {
             jobs.push(TileJob { doc: doc.clone(), key: k });
         }
     }
@@ -201,7 +223,9 @@ impl Tiles {
     /// End a frame: small pictures first, so that nothing is blank, then the sharp tiles.
     pub fn end(&mut self, mut jobs: Vec<TileJob>) {
         jobs.sort_by_key(|j| !matches!(j.key.kind, TileKind::Preview));
-        *self.wanted.lock().unwrap() = jobs.iter().map(|j| j.key).collect();
+        // Small pictures are for the page list too, which shows them straight.
+        let straight = jobs.iter().map(|j| j.key).filter(|k| matches!(k.kind, TileKind::Preview) || !self.turned.iter().any(|t| t.0 == *k)).map(|k| (k, 0));
+        *self.wanted.lock().unwrap() = straight.chain(self.turned.iter().copied()).collect();
         self.renderer.want(jobs);
         if self.bytes > BUDGET {
             let mut old: Vec<_> = self.shown.iter().filter(|(_, s)| s.used < self.tick).map(|(k, s)| (s.used, *k)).collect();

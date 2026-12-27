@@ -32,6 +32,11 @@ impl Handle {
                     // A fault in one job must not take the unsaved edits of the document with it.
                     let _ = catch_unwind(AssertUnwindSafe(|| job(&mut session)));
                 }
+                drop(session);
+                // The window lets go of its last pages a little later. Then what the document
+                // took goes back to the system, which it wouldn't on its own.
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                reader_core::trim_caches(false);
             })
             .expect("a thread for the document");
         Handle { jobs }

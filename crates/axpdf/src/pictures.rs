@@ -84,6 +84,11 @@ fn pictures() {
         c.act(|m, _, cx| { m.ribbon = i; m.settings.mode = Mode::Light; cx.notify() });
         c.shoot(&format!("{name}-light"));
     }
+    for (c_, name) in [(Cmd::ViewRight, "view-right"), (Cmd::ViewRight, "view-over"), (Cmd::ViewRight, "view-left"), (Cmd::ViewRight, "view-straight")] {
+        c.run(c_);
+        c.act(|m, _, _| m.toast = None);
+        c.shoot(name);
+    }
     c.run(Cmd::Organise);
     c.shoot("page-grid");
     c.run(Cmd::Organise);

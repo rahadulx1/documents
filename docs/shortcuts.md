@@ -45,6 +45,8 @@ AxPDF. On most Mac keyboards the F keys need fn held down too.
 | Previous document | Ctrl+Shift+Tab | ⌃⇧Tab |
 | Document properties | Ctrl+D | ⌘D |
 | Add bookmark | Ctrl+B | ⌘B |
+| Turn the view left | Ctrl+Shift+L | ⌘⇧L |
+| Turn the view right | Ctrl+Shift+R | ⌘⇧R |
 | Turn page left | Ctrl+Shift+← | ⌘⇧← |
 | Turn page right | Ctrl+Shift+→ | ⌘⇧→ |
 | New window | Ctrl+N | ⌘N |

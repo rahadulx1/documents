@@ -39,8 +39,8 @@ pub struct Form {
 
 /// A field being filled in on the page.
 pub struct Filling {
-    field: FormField,
-    widget: usize,
+    pub field: FormField,
+    pub widget: usize,
     /// Where words are typed; none for a list that only offers its own.
     typed: Option<Entity<Field>>,
     was: String,

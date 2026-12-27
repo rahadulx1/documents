@@ -134,6 +134,11 @@ rm -rf "$iconset"
 	<string>$version</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocLargeCache</key>
+		<string>0</string>
+	</dict>
 	<key>LSMinimumSystemVersion</key>
 	<string>$min_os</string>
 	<key>NSLocalNetworkUsageDescription</key>

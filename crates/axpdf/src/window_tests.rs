@@ -57,6 +57,7 @@ impl Win<'_> {
         self.main.read_with(self.cx, |m, _| {
             let (t, v) = (m.tab().unwrap(), m.view_size());
             let r = t.layout.place(page, t.zoom, t.wide(v.0));
+            let [x, y, ..] = t.layout.on(page, [x, y, x, y]);
             m.view.origin + point(px((r.x + x * t.zoom - t.x) as f32), px((r.y + y * t.zoom - t.y) as f32))
         })
     }
@@ -165,6 +166,61 @@ fn text_is_selected_marked_and_the_mark_deleted(cx: &mut TestAppContext) {
     let on = w.at(0, 90.0, 88.0);
     w.cx.simulate_click(on, Modifiers::default());
     w.run(Cmd::Delete);
+    assert!(w.comments(0).is_empty());
+}
+
+/// Reading works on pages shown turned, on the page's own places, and the document stays as it is.
+#[gpui::test]
+fn a_turned_view_reads_like_a_straight_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha beta gamma", "bravo", "charlie"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::FitPage);
+    for turn in [1, 2, 3] {
+        w.run(Cmd::ViewRight);
+        w.facts(0);
+        assert_eq!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().layout.turn()), turn);
+        for (x, y) in [(74.0, 88.0), (500.0, 60.0)] {
+            let (page, p) = { let at = w.at(0, x, y); w.main.read_with(w.cx, |m, _| m.page_point(at)).unwrap() };
+            assert!(page == 0 && (p.x as f64 - x).abs() < 1.0 && (p.y as f64 - y).abs() < 1.0, "{turn}: {p:?}");
+        }
+        let (a, b) = (w.at(0, 74.0, 88.0), w.at(0, 400.0, 88.0));
+        w.drag(a, b);
+        w.main.update(w.cx, |m, _| m.toast = None);
+        w.run(Cmd::Copy);
+        w.until("the text is copied", |m| m.toast.is_some());
+        assert_eq!(w.cx.read_from_clipboard().and_then(|c| c.text()).unwrap().trim(), "alpha beta gamma", "{turn}");
+        w.run(Cmd::Use(Tool::Highlight));
+        assert_eq!(w.comments(0), ["Highlight"], "{turn}");
+        w.run(Cmd::Undo);
+        w.run(Cmd::Use(Tool::Select));
+    }
+    w.run(Cmd::Last);
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().page()), 2);
+    w.run(Cmd::First);
+    // Drawing puts the page the right way up.
+    w.run(Cmd::Use(Tool::Rect));
+    w.idle();
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().layout.turn()), 0);
+    // And turning the view again puts the tool down.
+    w.run(Cmd::ViewLeft);
+    assert_eq!(w.main.read_with(w.cx, |m, _| (m.tab().unwrap().layout.turn(), m.tool, m.tab().unwrap().snap.as_ref().unwrap().modified)), (3, Tool::Select, false));
+}
+
+#[gpui::test]
+fn a_part_of_a_page_is_copied_as_a_picture(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["alpha beta gamma"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::Use(Tool::Snapshot));
+    let (a, b) = (w.at(0, 72.0, 72.0), w.at(0, 216.0, 108.0));
+    w.drag(a, b);
+    w.until("it is copied", |m| m.toast.is_some());
+    let Some(ClipboardEntry::Image(i)) = w.cx.read_from_clipboard().and_then(|c| c.entries().first().cloned()) else { panic!("no picture") };
+    let i = image::load_from_memory(&i.bytes).unwrap().to_luma8();
+    // Two inches by half an inch, at 200 dots to the inch.
+    assert!(i.width().abs_diff(400) < 6 && i.height().abs_diff(100) < 6, "{:?}", i.dimensions());
+    assert!(i.pixels().any(|p| p.0[0] < 80) && i.pixels().any(|p| p.0[0] > 250));
     assert!(w.comments(0).is_empty());
 }
 

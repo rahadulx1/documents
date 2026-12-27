@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- The view can be turned without changing the document: *Turn the view* on the View tab, or Ctrl+Shift+L and Ctrl+Shift+R (⌘⇧L and ⌘⇧R).
+- *Snapshot* on the Home tab copies any part of a page as a picture, at 200 dots to the inch.
+- Closing a document gives its memory back to the system. On a Mac it stayed with AxPDF until the system ran short.
+- *Join* says so when there is no paragraph above to join to.
+
 ## [0.5.2] - 2026-12-28
 
 Found by comparing more than a thousand real documents before and after everything that writes them anew, and by thousands of random runs of edits, undo, saves and crashes.

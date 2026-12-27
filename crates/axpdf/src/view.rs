@@ -39,7 +39,8 @@ impl Main {
             let r = t.layout.place(p, t.zoom, t.wide(v.0));
             let off = (r.x - x).max(x - r.x - r.w).max(0.0);
             if best.is_none_or(|(o, ..)| off < o) {
-                best = Some((off, p, PagePoint::new(((x - r.x) / t.zoom) as f32, ((y - r.y) / t.zoom) as f32)));
+                let q = t.layout.off(p, [(x - r.x) / t.zoom, (y - r.y) / t.zoom]);
+                best = Some((off, p, PagePoint::new(q[0] as f32, q[1] as f32)));
             }
         }
         best.map(|(_, p, q)| (p, q))
@@ -52,6 +53,37 @@ impl Main {
         f.links.iter().rev().find(|l| p.x >= l.rect[0] && p.x <= l.rect[2] && p.y >= l.rect[1] && p.y <= l.rect[3]).map(|l| l.target.clone())
     }
 
+    /// Show the pages turned by a quarter more. The document stays as it is.
+    pub fn turn_view(&mut self, by: u8, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typing(window, cx);
+        self.keep_filling(window, cx);
+        let Some(t) = self.tab_mut() else { return };
+        t.turn((t.layout.turn() + by) % 4);
+        let turned = t.layout.turn() != 0;
+        if turned && !self.reads_turned() { self.tool = Tool::Select }
+        self.draft = None;
+        self.card = None;
+        self.say(if turned { "Only the view is turned. The document stays as it is." } else { "The view is straight" }, false, cx);
+    }
+    /// Whether what is being done works on pages shown turned.
+    fn reads_turned(&self) -> bool {
+        self.typing.is_none() && self.filling.is_none() && matches!(self.tool, Tool::Select | Tool::Hand | Tool::Highlight | Tool::Underline | Tool::Strike | Tool::Squiggly | Tool::Note | Tool::Eraser)
+    }
+    /// Writing and drawing on a page is done with it the right way up.
+    fn upright(&mut self, cx: &mut Context<Self>) {
+        if self.reads_turned() || self.tab().is_none_or(|t| t.layout.turn() == 0) {
+            return;
+        }
+        let field = self.filling.as_ref().map(|f| f.field.widgets[f.widget].rect).zip(self.tab().map(|t| t.page()));
+        let v = self.view_size();
+        if let Some(t) = self.tab_mut() {
+            t.turn(0);
+            t.settle(v);
+        }
+        if let Some((r, page)) = field { self.reveal(page, r, cx) }
+        self.say("The view is straight again, to work on the page", false, cx);
+    }
+
     fn bar(&self) -> Option<(f64, f64)> {
         let t = self.tab()?;
         let (v, all) = (self.view_size().1, t.layout.height(t.zoom));
@@ -62,6 +94,7 @@ impl Main {
     }
 
     pub fn page_view(&mut self, c: Colors, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.upright(cx);
         let Some(t) = self.tab() else { return self.welcome(c, cx) };
         match &t.state {
             State::Failed(why) => {
@@ -136,8 +169,10 @@ impl Main {
                 // Taken from the top before it reaches 32-bit numbers: far down a long document
                 // they are too coarse for a pixel.
                 r.y -= t.y;
-                self.tiles.page(&doc, p, r, origin, b, t.zoom, theme, window, &mut jobs);
-                let place = |q: Rect| Bounds::new(origin + point(px((r.x + q.x0 as f64 * t.zoom) as f32), px((r.y + q.y0 as f64 * t.zoom) as f32)), size(px((q.width() as f64 * t.zoom) as f32), px((q.height() as f64 * t.zoom) as f32)));
+                self.tiles.page(&doc, p, r, t.layout.turn(), origin, b, t.zoom, theme, window, &mut jobs);
+                let layout = &t.layout;
+                let zoom = t.zoom;
+                let place = |q: Rect| { let q = layout.on(p, [q.x0 as f64, q.y0 as f64, q.x1 as f64, q.y1 as f64]); Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y + q[3] * zoom) as f32))) };
                 for (rects, now) in t.find.on_page(p) {
                     for q in rects {
                         window.paint_quad(fill(place(*q), if now { rgba(0xFF8A0073) } else { rgba(0xFFD40073) }));
@@ -183,7 +218,7 @@ impl Main {
             let (zoom, y) = (t.zoom, t.y);
             window.with_content_mask(Some(ContentMask { bounds: b }), |window| for p in pages.clone() {
                 let r = t.layout.place(p, zoom, wide);
-                let place = |q: [f64; 4]| Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32)));
+                let place = |q: [f64; 4]| { let q = t.layout.on(p, q); Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32))) };
                 self.paint_parts(p, &place, c, over, window);
             });
             self.read_parts(pages.clone(), cx);
@@ -192,7 +227,7 @@ impl Main {
             let (zoom, y) = (t.zoom, t.y);
             window.with_content_mask(Some(ContentMask { bounds: b }), |window| for p in pages.clone() {
                 let r = t.layout.place(p, zoom, wide);
-                let place = |q: [f64; 4]| Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32)));
+                let place = |q: [f64; 4]| { let q = t.layout.on(p, q); Bounds::from_corners(origin + point(px((r.x + q[0] * zoom) as f32), px((r.y - y + q[1] * zoom) as f32)), origin + point(px((r.x + q[2] * zoom) as f32), px((r.y - y + q[3] * zoom) as f32))) };
                 self.paint_marks(p, &place, c, window);
                 self.paint_diff(t.id, p, &place, window);
                 if self.tool != Tool::Form { self.paint_fields(p, &place, c, window) }

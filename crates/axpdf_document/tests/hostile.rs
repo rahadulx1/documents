@@ -125,7 +125,7 @@ fn child_that_reads() {
     let said = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let hear = said.clone();
     std::panic::set_hook(Box::new(move |i| *hear.lock().unwrap() = i.location().map(|l| format!("{}-{}", Path::new(l.file()).file_name().unwrap().to_string_lossy(), l.line())).unwrap_or_default()));
-    let mut opened = 0;
+    let (mut opened, mut slowest) = (0, Duration::ZERO);
     for n in 1.. {
         let mut b = std::fs::read(&files[d.roll(files.len())]).unwrap();
         break_it(&mut b, &mut d);
@@ -136,6 +136,13 @@ fn child_that_reads() {
             // The program goes on after these, but the command fails.
             let to = PathBuf::from(std::env::var_os("AXPDF_FOUND").unwrap()).join(format!("panic {}.pdf", said.lock().unwrap()));
             if !to.exists() { std::fs::copy(&at, to).unwrap(); }
+        }
+        if n % 50 == 0 {
+            // As the program does when a document closes: what is left is what is really held.
+            let began = Instant::now();
+            axpdf_document::core::trim_caches(false);
+            slowest = slowest.max(began.elapsed());
+            std::fs::write(dir.join("trim"), format!("{slowest:?}")).unwrap();
         }
         std::fs::write(dir.join("count"), format!("{n} {opened}")).unwrap();
     }

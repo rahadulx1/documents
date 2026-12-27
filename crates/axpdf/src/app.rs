@@ -278,7 +278,7 @@ impl Main {
         });
         let seen = path.as_deref().and_then(|p| self.settings.place_of(p)).cloned();
         let tab = Tab {
-            id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread)),
+            id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread), 0),
             zoom: seen.as_ref().map_or(1.0, |s| s.zoom.clamp(MIN_ZOOM, MAX_ZOOM)), fit: seen.as_ref().map_or(Fit::Width, |s| s.fit), x: 0.0, y: 0.0,
             start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), form: Default::default(), marks: vec![], signed: None, picked: None, comments: None, gathering: false, busy: None, scales: HashMap::new(), chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
         };
@@ -292,7 +292,7 @@ impl Main {
         let Some(tab) = self.by_id(id) else { return };
         match got {
             Ok((snap, sizes)) => {
-                tab.layout = Layout::new(sizes, tab.layout.spread());
+                tab.layout = Layout::new(sizes, tab.layout.spread(), 0);
                 tab.state = State::Ready;
                 let doc = snap.doc.clone();
                 tab.snap = Some(snap);
@@ -548,7 +548,7 @@ impl Main {
                 }
             }
             let down = t.y - t.layout.row_top(t.layout.row_of(page), t.zoom);
-            t.layout = Layout::new(all, spread);
+            t.layout = Layout::new(all, spread, t.layout.turn());
             t.start = Some((page.min(t.layout.pages().saturating_sub(1)), down));
             t.sel = None;
         }
@@ -698,11 +698,17 @@ impl Main {
         t.clamp(v);
         cx.notify();
     }
+    /// To where a link or a bookmark points: `top` points down the page.
+    pub fn go_to_place(&mut self, page: usize, top: Option<f32>, cx: &mut Context<Self>) {
+        let top = top.and_then(|y| { let l = &self.tab()?.layout; Some(l.on(page, [0.0, y as f64, l.sizes().get(page)?.w as f64, y as f64])[1]) });
+        self.go_to(page, top, true, cx);
+    }
     /// Scroll as little as shows a rectangle of a page.
     pub fn reveal(&mut self, page: usize, r: [f64; 4], cx: &mut Context<Self>) {
         let v = self.view_size();
         let Some(t) = self.tab_mut() else { return };
         let p = t.layout.place(page, t.zoom, t.wide(v.0));
+        let r = t.layout.on(page, r);
         let (top, bottom) = (p.y + r[1] * t.zoom, p.y + r[3] * t.zoom);
         if top < t.y + 40.0 || bottom > t.y + v.1 - 40.0 {
             t.y = top - v.1 / 3.0;
@@ -751,7 +757,7 @@ impl Main {
     /// Follow a link. Anything that leaves the document asks first, showing where it goes.
     pub fn follow(&mut self, target: &LinkTarget, window: &mut Window, cx: &mut Context<Self>) {
         match target {
-            LinkTarget::Page { page, top } => self.go_to(*page, top.map(f64::from), true, cx),
+            LinkTarget::Page { page, top } => self.go_to_place(*page, *top, cx),
             LinkTarget::Uri(u) => {
                 let safe = ["http://", "https://", "mailto:"].iter().any(|s| u.to_lowercase().starts_with(s));
                 let u = u.clone();
@@ -926,10 +932,11 @@ impl Main {
             Cmd::FitWidth => self.fit_to(Fit::Width, cx),
             Cmd::FitPage => self.fit_to(Fit::Page, cx),
             Cmd::Spread(s) => {
-                t.layout = Layout::new(t.layout.sizes().to_vec(), s);
+                t.layout = Layout::new(t.layout.sizes().to_vec(), s, t.layout.turn());
                 t.start = Some((page, 0.0));
                 t.clamp(v);
             }
+            Cmd::ViewLeft | Cmd::ViewRight => self.turn_view(if c == Cmd::ViewLeft { 3 } else { 1 }, window, cx),
             Cmd::Show(p) => {
                 self.panel = p;
                 self.settings.sidebar = true;
@@ -1040,6 +1047,10 @@ impl Tab {
         self.layout.first_of(if gone { next } else { row })
     }
     /// The page and how far down it, in points.
+    pub fn turn(&mut self, turn: crate::layout::Turn) {
+        self.start = Some((self.page(), 0.0));
+        self.layout = Layout::new(self.layout.sizes().to_vec(), self.layout.spread(), turn);
+    }
     fn here(&self) -> (usize, f64) {
         let p = self.page();
         (p, (self.y - self.layout.row_top(self.layout.row_of(p), self.zoom) + GAP) / self.zoom)

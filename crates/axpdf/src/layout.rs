@@ -32,6 +32,33 @@ pub struct Place {
     pub h: f64,
 }
 
+/// Quarter turns clockwise that pages are shown with. The document doesn't change: what is on a
+/// page is told in the page's own points everywhere, and turned here, on its way to the screen.
+pub type Turn = u8;
+
+/// Where a point of a page `w` by `h` is on the page as shown.
+pub fn turned(turn: Turn, [w, h]: [f64; 2], [x, y]: [f64; 2]) -> [f64; 2] {
+    match turn {
+        1 => [h - y, x],
+        2 => [w - x, h - y],
+        3 => [y, w - x],
+        _ => [x, y],
+    }
+}
+/// The other way: a point of the page as shown, on the page itself.
+pub fn unturned(turn: Turn, [w, h]: [f64; 2], [x, y]: [f64; 2]) -> [f64; 2] {
+    match turn {
+        1 => [y, h - x],
+        2 => [w - x, h - y],
+        3 => [w - y, x],
+        _ => [x, y],
+    }
+}
+pub fn turned_rect(turn: Turn, size: [f64; 2], r: [f64; 4]) -> [f64; 4] {
+    let (a, b) = (turned(turn, size, [r[0], r[1]]), turned(turn, size, [r[2], r[3]]));
+    [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]
+}
+
 struct Row {
     first: usize,
     count: usize,
@@ -46,11 +73,13 @@ pub struct Layout {
     sizes: Vec<Size>,
     rows: Vec<Row>,
     spread: Spread,
+    turn: Turn,
     widest: f64,
 }
 
 impl Layout {
-    pub fn new(sizes: Vec<Size>, spread: Spread) -> Layout {
+    pub fn new(sizes: Vec<Size>, spread: Spread, turn: Turn) -> Layout {
+        let shown = |s: &Size| if turn % 2 == 1 { (s.h as f64, s.w as f64) } else { (s.w as f64, s.h as f64) };
         let n = sizes.len();
         let (mut rows, mut at, mut top, mut widest) = (Vec::with_capacity(n), 0, 0.0, 0.0f64);
         while at < n {
@@ -60,24 +89,44 @@ impl Layout {
                 _ => 2.min(n - at),
             };
             let row = &sizes[at..at + count];
-            let h = row.iter().map(|s| s.h as f64).fold(0.0, f64::max);
-            let w = row.iter().map(|s| s.w as f64).sum::<f64>();
+            let h = row.iter().map(|s| shown(s).1).fold(0.0, f64::max);
+            let w = row.iter().map(|s| shown(s).0).sum::<f64>();
             rows.push(Row { first: at, count, top, h, w });
             widest = widest.max(w);
             top += h;
             at += count;
         }
-        Layout { sizes, rows, spread, widest }
+        Layout { sizes, rows, spread, turn, widest }
     }
 
     pub fn pages(&self) -> usize {
         self.sizes.len()
     }
+    /// Of the pages themselves, not turned.
     pub fn sizes(&self) -> &[Size] {
         &self.sizes
     }
     pub fn spread(&self) -> Spread {
         self.spread
+    }
+    pub fn turn(&self) -> Turn {
+        self.turn
+    }
+    fn size(&self, page: usize) -> [f64; 2] {
+        self.sizes.get(page).map_or([0.0; 2], |s| [s.w as f64, s.h as f64])
+    }
+    /// How wide and high a page is shown, in points.
+    fn shown(&self, page: usize) -> [f64; 2] {
+        let [w, h] = self.size(page);
+        if self.turn % 2 == 1 { [h, w] } else { [w, h] }
+    }
+    /// Where a rectangle of `page` is on the page as shown.
+    pub fn on(&self, page: usize, r: [f64; 4]) -> [f64; 4] {
+        turned_rect(self.turn, self.size(page), r)
+    }
+    /// The point of `page` that is at `p` on the page as shown.
+    pub fn off(&self, page: usize, p: [f64; 2]) -> [f64; 2] {
+        unturned(self.turn, self.size(page), p)
     }
     pub fn rows(&self) -> usize {
         self.rows.len()
@@ -121,15 +170,15 @@ impl Layout {
     /// Where `page` is, in a document drawn `wide` pixels across.
     pub fn place(&self, page: usize, zoom: f64, wide: f64) -> Place {
         let i = self.row_of(page);
-        let (Some(row), Some(size)) = (self.rows.get(i), self.sizes.get(page)) else {
+        let (Some(row), [w, h]) = (self.rows.get(i), self.shown(page)) else {
             return Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
         };
         let gaps = GAP * (row.count - 1) as f64;
         let mut x = (wide - row.w * zoom - gaps) / 2.0;
         for p in row.first..page {
-            x += self.sizes[p].w as f64 * zoom + GAP;
+            x += self.shown(p)[0] * zoom + GAP;
         }
-        let (w, h) = (size.w as f64 * zoom, size.h as f64 * zoom);
+        let (w, h) = (w * zoom, h * zoom);
         Place { x: x.round(), y: self.row_top(i, zoom) + (row.h * zoom - h) / 2.0, w, h }
     }
 
@@ -167,7 +216,7 @@ mod tests {
     #[test]
     fn every_page_is_in_the_row_found_at_its_middle() {
         for spread in [Spread::One, Spread::Two, Spread::Book] {
-            let l = Layout::new(sizes(101), spread);
+            let l = Layout::new(sizes(101), spread, 0);
             for zoom in [0.1, 1.0, 7.3] {
                 for p in 0..101 {
                     let r = l.place(p, zoom, 1000.0);
@@ -179,13 +228,13 @@ mod tests {
 
     #[test]
     fn a_book_opens_with_its_cover_alone() {
-        let l = Layout::new(sizes(6), Spread::Book);
+        let l = Layout::new(sizes(6), Spread::Book, 0);
         assert_eq!((l.pages_of(0), l.pages_of(1), l.pages_of(3)), (0..1, 1..3, 5..6));
     }
 
     #[test]
     fn fitting_leaves_nothing_outside_the_view() {
-        let l = Layout::new(sizes(9), Spread::Two);
+        let l = Layout::new(sizes(9), Spread::Two, 1);
         let z = l.fit(Fit::Page, 4, (900.0, 700.0)).unwrap();
         for p in l.pages_of(l.row_of(4)) {
             let r = l.place(p, z, 900.0);
@@ -195,8 +244,22 @@ mod tests {
 
     #[test]
     fn an_empty_document_has_no_height() {
-        let l = Layout::new(vec![], Spread::One);
+        let l = Layout::new(vec![], Spread::One, 0);
         assert_eq!((l.height(1.0), l.row_at(50.0, 1.0), l.pages_of(0)), (0.0, 0, 0..0));
+    }
+
+    #[test]
+    fn turning_there_and_back() {
+        let size = [595.0, 842.0];
+        for t in 0..4 {
+            let p = turned(t, size, [100.0, 30.0]);
+            assert_eq!(unturned(t, size, p), [100.0, 30.0]);
+            let l = Layout::new(vec![Size::new(595.0, 842.0)], Spread::One, t);
+            let (r, on) = (l.place(0, 1.0, 900.0), l.on(0, [0.0, 0.0, 595.0, 842.0]));
+            assert_eq!(on, [0.0, 0.0, r.w, r.h]);
+        }
+        // Clockwise: the top left corner goes to the top right.
+        assert_eq!(turned(1, size, [0.0, 0.0]), [842.0, 0.0]);
     }
 
     #[test]

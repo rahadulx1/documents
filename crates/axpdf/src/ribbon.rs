@@ -18,7 +18,7 @@ const TABS: &[(&str, &[Group])] = &[
     ("Home", &[
         Group("File", &[Item("Open", "document_add_24", Cmd::Open), Item("Save", "save_16", Cmd::Save), Item("Save As", "arrow_export_24", Cmd::SaveAs), Item("Print", "ax_print", Cmd::Print), Item("Properties", "document_settings_20", Cmd::Properties)]),
         Group("Edit", &[Item("Undo", "arrow_undo_16", Cmd::Undo), Item("Redo", "arrow_redo_16", Cmd::Redo), Item("Copy", "copy_16", Cmd::Copy)]),
-        Group("Tools", &[Item("Select", "text_font_24", Cmd::Use(Tool::Select)), Item("Hand", "arrow_move_24", Cmd::Use(Tool::Hand)), Item("Find", "search_32", Cmd::Find)]),
+        Group("Tools", &[Item("Select", "text_font_24", Cmd::Use(Tool::Select)), Item("Hand", "arrow_move_24", Cmd::Use(Tool::Hand)), Item("Snapshot", "ax_snapshot", Cmd::Use(Tool::Snapshot)), Item("Find", "search_32", Cmd::Find)]),
         Group("Zoom", &[Item("Actual size", "number_symbol_32", Cmd::ActualSize), Item("Fit width", "zoom_fit_24", Cmd::FitWidth), Item("Fit page", "page_fit_24", Cmd::FitPage)]),
     ]),
     ("Edit", &[
@@ -70,6 +70,7 @@ const TABS: &[(&str, &[Group])] = &[
     ]),
     ("View", &[
         Group("Pages", &[Item("One", "document_one_page_32", Cmd::Spread(Spread::One)), Item("Two", "layout_column_two_32", Cmd::Spread(Spread::Two)), Item("Book", "book_open_32", Cmd::Spread(Spread::Book))]),
+        Group("Turn the view", &[Item("Left", "ax_rotate_left", Cmd::ViewLeft), Item("Right", "ax_rotate_right", Cmd::ViewRight)]),
         Group("Go", &[Item("Back", "arrow_undo_16", Cmd::Back), Item("Forward", "arrow_redo_16", Cmd::Forward), Item("First", "arrow_up_16", Cmd::First), Item("Last", "arrow_down_16", Cmd::Last)]),
         Group("Window", &[Item("Sidebar", "panel_left_32", Cmd::Sidebar), Item("Dark pages", "glasses_32", Cmd::DarkPages), Item("Split view", "split_vertical_32", Cmd::SplitView), Item("Full screen", "zoom_fit_24", Cmd::FullScreen), Item("New window", "window_new_32", Cmd::NewWindow)]),
         Group("Theme", &[Item("System", "settings_16", Cmd::Theme(Mode::System)), Item("Light", "eye_32", Cmd::Theme(Mode::Light)), Item("Dark", "color_32", Cmd::Theme(Mode::Dark))]),

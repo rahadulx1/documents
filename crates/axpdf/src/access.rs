@@ -225,6 +225,7 @@ impl Main {
         for p in t.layout.first_of(first)..t.layout.pages_of(last).end {
             let r = t.layout.place(p, t.zoom, t.wide(v.0));
             let mut say = |k: u64, words: String, q: [f64; 4]| {
+                let q = t.layout.on(p, q);
                 let (x, y) = (o.0 + r.x - t.x, o.1 + r.y - t.y);
                 let mut n = Node::new(Role::Label);
                 n.set_value(words);

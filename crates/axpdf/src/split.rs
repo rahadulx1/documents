@@ -31,6 +31,7 @@ impl Main {
         let mut s = Split { tab: id, y: had.as_ref().filter(|_| same).map_or(0.0, |s| s.y), bounds: had.map_or(Bounds { origin: Point::default(), size: size(px(500.), px(600.)) }, |s| s.bounds) };
         if let (Some((page, r)), Some((l, z))) = (at, self.split_layout(&s)) {
             let p = l.place(page, z, f32::from(s.bounds.size.width) as f64);
+            let r = l.on(page, r);
             s.y = ((p.y + r[1] * z - f32::from(s.bounds.size.height) as f64 / 3.0) / z).max(0.0);
         }
         self.split = Some(s);
@@ -40,7 +41,7 @@ impl Main {
     fn split_layout(&self, s: &Split) -> Option<(Layout, f64)> {
         let t = self.tabs.iter().find(|t| t.id == s.tab)?;
         let v = (f32::from(s.bounds.size.width) as f64, f32::from(s.bounds.size.height) as f64);
-        let l = Layout::new(t.layout.sizes().to_vec(), Spread::One);
+        let l = Layout::new(t.layout.sizes().to_vec(), Spread::One, t.layout.turn());
         let z = l.fit(Fit::Width, l.first_of(l.row_at(s.y * t.zoom, t.zoom)), v).unwrap_or(1.0).max(0.05);
         Some((l, z))
     }
@@ -90,8 +91,8 @@ impl Main {
             for p in l.first_of(l.row_at(y, z))..l.pages_of(l.row_at(y + h, z)).end {
                 let mut r = l.place(p, z, w.max(l.width(z)));
                 r.y -= y;
-                self.tiles.page(&doc, p, r, b.origin, b, z, theme, window, &mut jobs);
-                self.paint_diff(tab, p, &|q| Bounds::from_corners(b.origin + point(px((r.x + q[0] * z) as f32), px((r.y + q[1] * z) as f32)), b.origin + point(px((r.x + q[2] * z) as f32), px((r.y + q[3] * z) as f32))), window);
+                self.tiles.page(&doc, p, r, l.turn(), b.origin, b, z, theme, window, &mut jobs);
+                self.paint_diff(tab, p, &|q| { let q = l.on(p, q); Bounds::from_corners(b.origin + point(px((r.x + q[0] * z) as f32), px((r.y + q[1] * z) as f32)), b.origin + point(px((r.x + q[2] * z) as f32), px((r.y + q[3] * z) as f32))) }, window);
             }
         });
         self.thumbs = jobs;

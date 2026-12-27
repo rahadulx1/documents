@@ -149,7 +149,7 @@ impl Main {
         let Some(k) = self.open_marks().into_iter().nth(row) else { return };
         if let Some(t) = self.tab_mut() { t.mark = Some(k.n) }
         match (k.page, &k.action) {
-            (Some(p), _) => self.go_to(p, k.top.map(f64::from), true, cx),
+            (Some(p), _) => self.go_to_place(p, k.top, cx),
             (_, Some(a)) => self.follow(a, window, cx),
             _ => {}
         }

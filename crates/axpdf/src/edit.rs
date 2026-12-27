@@ -57,6 +57,8 @@ pub struct Content {
     pub held: Option<(usize, Vec<Part>)>,
     /// What to choose again once the page is read anew: a change numbers its parts afresh.
     again: Option<(usize, Vec<(Part, Box4)>)>,
+    /// A page being read again with a paragraph joined to the one above, and how many it had.
+    joining: Option<(usize, usize)>,
 }
 
 impl Content {
@@ -173,7 +175,10 @@ impl Main {
             }).collect();
             t.content.held = (!held.is_empty()).then_some((page, held));
         }
+        let alone = t.content.joining.take_if(|j| j.0 == page).is_some_and(|j| parts.text.len() >= j.1);
+        if alone && let Some(all) = t.content.manual.get_mut(&page) { all.pop(); }
         t.content.parts.insert(page, parts);
+        if alone { self.say("There is no paragraph above it to join it to", false, cx) }
         if let Some(why) = why {
             self.say(format!("This page can't be edited: {why}"), true, cx);
         }
@@ -699,7 +704,8 @@ impl Main {
         };
         let Some(t) = self.tab_mut() else { return };
         t.content.manual.entry(page).or_default().push(m);
-        t.content.parts.remove(&page);
+        let had = t.content.parts.remove(&page).map_or(0, |p| p.text.len());
+        t.content.joining = join.then_some((page, had));
         t.content.again = Some((page, vec![(Part::Text(0), part.rect)]));
         t.content.held = None;
         cx.notify();
