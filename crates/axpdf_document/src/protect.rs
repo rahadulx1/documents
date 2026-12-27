@@ -270,9 +270,14 @@ pub fn tell(r: &SignatureReport) -> Told {
 
 /// Every signature in the file at `path`, checked against the certificates this computer trusts.
 pub fn check_signatures(path: &Path, password: Option<&str>) -> Result<Vec<SignatureReport>> {
-    let bytes = Arc::new(Bytes::open(path)?);
-    let trust = Trust::new(None, None).map_err(|e| no(e.to_string()))?;
-    certificate::verify_bytes(bytes, password, &trust)
+    check_with(Arc::new(Bytes::open(path)?), password, &trusted()?)
+}
+/// The certificates this computer trusts. Reading them takes a while.
+pub fn trusted() -> Result<Trust> {
+    Trust::new(None, None).map_err(|e| no(e.to_string()))
+}
+pub fn check_with(file: Arc<Bytes>, password: Option<&str>, trust: &Trust) -> Result<Vec<SignatureReport>> {
+    certificate::verify_bytes(file, password, trust)
 }
 
 impl Session {
