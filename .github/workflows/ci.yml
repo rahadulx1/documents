@@ -18,17 +18,23 @@ env:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test ${{ matrix.part.name }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # Each push is tested on a Mac before it is made; a Mac here costs ten times as much of
-        # a private repository's monthly minutes. Releases are tested on both.
-        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+        os: [windows-latest, macos-latest]
+        # Together these are the whole workspace, side by side.
+        part:
+          - { name: app, args: "-p documents" }
+          - { name: documents, args: "-p documents_core" }
+          # With the options the app has the engine built with: without them some tests are left out.
+          - { name: engine, args: "--workspace --exclude documents --exclude documents_core --features reader-core/ocr,reader-core/system-fonts,reader-ops/signing,reader-export/edit,reader-export/docx,reader-export/xlsx,reader-export/images,reader-export/files,reader-scan/pdf" }
     runs-on: ${{ matrix.os }}
     steps:
       # The sample files are byte for byte what the tests expect.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked --no-fail-fast
+        with:
+          key: ${{ matrix.part.name }}
+      - run: cargo test ${{ matrix.part.args }} --locked --no-fail-fast

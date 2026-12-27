@@ -30,17 +30,26 @@ jobs:
           tools/release/notes.sh "$version" > /dev/null
 
   test:
-    name: test (${{ matrix.os }})
+    name: test ${{ matrix.part.name }} (${{ matrix.os }})
     needs: version
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        # Together these are the whole workspace, side by side.
+        part:
+          - { name: app, args: "-p documents" }
+          - { name: documents, args: "-p documents_core" }
+          # With the options the app has the engine built with: without them some tests are left out.
+          - { name: engine, args: "--workspace --exclude documents --exclude documents_core --features reader-core/ocr,reader-core/system-fonts,reader-ops/signing,reader-export/edit,reader-export/docx,reader-export/xlsx,reader-export/images,reader-export/files,reader-scan/pdf" }
     runs-on: ${{ matrix.os }}
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked --no-fail-fast
+        with:
+          key: ${{ matrix.part.name }}
+      - run: cargo test ${{ matrix.part.args }} --locked --no-fail-fast
 
   macos:
     name: macOS (universal)
