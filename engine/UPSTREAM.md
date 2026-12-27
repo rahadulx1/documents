@@ -26,6 +26,7 @@ use, the OCR model list, and the sample files their tests read.
 - `vendor/hayro-font/src/program/mod.rs`: a damaged font whose GSUB names too much to go through is drawn unhinted (not in `hayro-font.patch`).
 - `vendor/hayro-jbig2/src/decode/symbol.rs`: the symbols of one dictionary have a largest size together, so damaged ones don't fill the memory (not in `hayro-jbig2.patch`).
 - `crates/ops/src/edit/redact_sweep.rs` (new), `crates/ops/src/edit/redact.rs`: after the usual places, a redaction goes through everything the document reaches for the same words; metadata in two-byte text is read too, and a comment whose words went loses a look that shows them.
+- `crates/ops/src/edit/forms.rs`: a button's caption is centred, and smaller when it would be cut off.
 - `crates/ops/src/edit/stamp.rs`: `add_content` closes what a page's own content leaves open, and drops its `Q`s that close nothing.
 - `crates/ops/src/edit/form_author.rs`: an appearance without its type is given it; `flatten` draws the values no program has drawn yet, and leaves hidden fields unseen.
 - `crates/ops/src/edit/journal.rs`: `keep`, which keeps an encrypted document's unsaved changes sealed on the desktop as well.

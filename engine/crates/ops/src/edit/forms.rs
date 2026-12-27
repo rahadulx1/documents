@@ -1093,10 +1093,15 @@ fn push_content(f: &Font, set: &mut Setter, da: &Da, caption: &str, (w, h): (f64
     }
     let p = pad(look);
     let fname = String::from_utf8_lossy(&f.name).into_owned();
-    let size = if da.size > 0.0 { da.size } else { ((h - 2.0 * p) * 0.5).clamp(4.0, 12.0) };
-    let lines = wrap(f, set, caption, size, (w - 2.0 * p).max(1.0));
+    let mut size = if da.size > 0.0 { da.size } else { ((h - 2.0 * p) * 0.5).clamp(4.0, 12.0) };
+    let mut lines = wrap(f, set, caption, size, (w - 2.0 * p).max(1.0));
+    // AxPDF: smaller when it would be cut off, and in the middle (it was below it).
+    while size > 4.0 && lines.len() as f64 * size * 1.2 > h - 2.0 * p {
+        size = (size - 0.5).max(4.0);
+        lines = wrap(f, set, caption, size, (w - 2.0 * p).max(1.0));
+    }
     let lead = size * 1.2;
-    let top = h / 2.0 + (lines.len() as f64 - 1.0) * lead / 2.0 - size * 0.7;
+    let top = h / 2.0 + (lines.len() as f64 - 1.0) * lead / 2.0 - size * 0.35;
     let _ = writeln!(s, "/Tx BMC q {p:.2} {p:.2} {:.2} {:.2} re W n BT /{fname} {size:.2} Tf {}", (w - 2.0 * p).max(0.0), (h - 2.0 * p).max(0.0), look.paint);
     // Each Td moves from the previous line's start, not from the text origin.
     let (mut lx, mut ly) = (0.0, 0.0);
