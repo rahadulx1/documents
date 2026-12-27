@@ -451,6 +451,8 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
     }
 
     fn push_clip_path(&mut self, clip_path: &ClipPath) {
+        // AxPDF: forms that paint nothing still take time: a cancel gets through.
+        self.global.guard.account(1, 0);
         self.finish_strokes();
         if let Some(batch) = &mut self.batch {
             batch.get_mut().push(clip_path, &self.global.guard);

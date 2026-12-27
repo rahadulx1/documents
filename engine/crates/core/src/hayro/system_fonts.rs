@@ -759,10 +759,11 @@ fn cjk_fast(key: Key, probe: char) -> Option<(FontData, u32)> {
         }
         let FastFonts { collection, sources, cjk, .. } = &mut *f;
         ids.retain(|id| !collection.family_name(*id).is_some_and(|n| n.contains("LastResort")));
-        ids.sort_by_key(|id| {
+        ids.sort_by_cached_key(|id| {
             let name = collection.family_name(*id).unwrap_or_default();
             let is_mono = name.to_ascii_lowercase().contains("mono");
-            (serif_name(name) != serif, !cjk_lang_matches(name, lang), is_mono)
+            // AxPDF: then by name: a file's families come in another order each time.
+            (serif_name(name) != serif, !cjk_lang_matches(name, lang), is_mono, name.to_lowercase())
         });
         let mut found = None;
         {
@@ -786,6 +787,16 @@ fn cjk_fast(key: Key, probe: char) -> Option<(FontData, u32)> {
     None
 }
 
+/// AxPDF: every family there is, by name, the system's own hidden ones last. The collection gives
+/// them in another order each time the program starts, and a text without its font was drawn in
+/// another one each time.
+fn all_by_name(collection: &mut fontique::Collection) -> Vec<fontique::FamilyId> {
+    let ids: Vec<_> = collection.family_ids().collect();
+    let mut named: Vec<_> = ids.into_iter().map(|id| (collection.family_name(id).unwrap_or_default().to_lowercase(), id)).collect();
+    named.sort_by(|a, b| (a.0.starts_with('.'), &a.0).cmp(&(b.0.starts_with('.'), &b.0)));
+    named.into_iter().map(|n| n.1).collect()
+}
+
 /// A regular face of the system's fonts that has `c`: of the fallback families for its script
 /// (`script`, ISO 15924: `Arab`, `Hani`), with `lang` (BCP 47) choosing among Han's, else of the
 /// sans-serif ones, else of any family (Android's CJK family is listed by a PostScript name
@@ -797,7 +808,7 @@ pub(crate) fn covering(c: char, script: [u8; 4], lang: Option<&str>) -> Option<(
     let lang = lang.and_then(|l| Language::parse(l).ok());
     let mut families: Vec<_> = collection.fallback_families(FallbackKey::new(Script::from_bytes(script), lang.as_ref())).collect();
     families.extend(collection.generic_families(GenericFamily::SansSerif));
-    let all: Vec<_> = collection.family_ids().collect();
+    let all = all_by_name(collection);
     for mut families in [families, all] {
         families.retain(|id| !collection.family_name(*id).is_some_and(|n| n.contains("LastResort")));
         let mut query = collection.query(sources);
@@ -833,7 +844,7 @@ pub(crate) fn canonical_family(family: &str) -> Option<String> {
     let System { collection, families, .. } = &mut *s;
     let names = families.get_or_insert_with(|| {
         let mut names = HashMap::new();
-        let ids: Vec<_> = collection.family_ids().collect();
+        let ids = all_by_name(collection);
         for id in ids {
             if let Some(name) = collection.family_name(id)
                 && !name.starts_with('.')
@@ -892,7 +903,7 @@ fn cjk(f: &FallbackFontQuery) -> Option<(FontData, u32)> {
     let System { collection, sources, chosen, .. } = &mut *s;
     let fallback = FallbackKey::new(Script::from_bytes(*b"Hani"), Language::parse(lang).ok().as_ref());
     let preferred: Vec<_> = collection.fallback_families(fallback).collect();
-    let all: Vec<_> = collection.family_ids().collect();
+    let all = all_by_name(collection);
     let style = if f.is_italic { FontStyle::Italic } else { FontStyle::Normal };
     let attrs = Attributes::new(FontWidth::NORMAL, style, if bold { FontWeight::BOLD } else { FontWeight::NORMAL });
     let mut found = None;

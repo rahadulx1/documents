@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-Found by redacting a word in each of the first pages of more than a thousand real documents.
+Found by redacting a word in each of the first pages of more than a thousand real documents, and by hours of opening damaged ones.
 
 - Redacting a word took out its whole line in documents whose fonts have character tables of their own or give no widths. Now only the word goes.
 - Text set downwards, text in a font set through a graphics state, and text with slips in how its gaps are written couldn't be redacted (AxPDF said so and changed nothing).
+- A drawing that draws itself, in a damaged document, kept AxPDF busy for ever; a fax picture with a damaged width took 3 GB. Both show at once now.
+- Text whose font isn't in the document could show in another font each time AxPDF started. Now it's the same one every time.
 
 ## [0.5.3] - 2026-12-28
 

@@ -15,6 +15,7 @@ use crate::{
 use hayro_syntax::content::ops::Transform;
 use hayro_syntax::object::Dict;
 use hayro_syntax::object::Name;
+use hayro_syntax::object::ObjectIdentifier;
 use hayro_syntax::page::Resources;
 use hayro_syntax::xref::XRef;
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
@@ -22,6 +23,10 @@ use smallvec::smallvec;
 
 /// Maximum nesting depth for interpreting `XObject`'s/patterns/streams.
 pub(crate) const MAX_NESTED_INTERPRETATION_DEPTH: u32 = 50;
+
+/// AxPDF: forms nested deeper than this are counted, and no more than so many of them drawn.
+const DEEP_FORMS_FROM: u32 = 6;
+const MAX_DEEP_FORMS: u32 = 50_000;
 
 /// A cache used by the interpreter.
 ///
@@ -75,6 +80,9 @@ pub struct Context<'a> {
     pub(crate) xref: &'a XRef,
     pub(crate) ocg_state: OcgState,
     nesting_depth: u32,
+    /// AxPDF: the forms being drawn, outermost first, and how many were drawn deep inside others.
+    drawing: Vec<ObjectIdentifier>,
+    deep: u32,
     pub(crate) glyph_scratch: Vec<PositionedGlyph<'a>>,
 }
 
@@ -128,6 +136,8 @@ impl<'a> Context<'a> {
             interpreter_cache: cache.clone(),
             ocg_state,
             nesting_depth,
+            drawing: Vec::new(),
+            deep: 0,
             glyph_scratch: Vec::new(),
         }
     }
@@ -381,6 +391,38 @@ impl<'a> Context<'a> {
 
     pub(crate) fn nesting_depth(&self) -> u32 {
         self.nesting_depth
+    }
+
+    /// AxPDF: start drawing form `id`, unless it's being drawn already (a form that draws itself, by
+    /// way of others or not, doubled at each of fifty levels) or too many were drawn this deep.
+    pub(crate) fn begin_form(&mut self, id: Option<ObjectIdentifier>) -> bool {
+        if id.is_some_and(|id| self.drawing.contains(&id)) {
+            return false;
+        }
+        if self.nesting_depth >= DEEP_FORMS_FROM {
+            if self.deep >= MAX_DEEP_FORMS {
+                return false;
+            }
+            self.deep += 1;
+        }
+        if !self.begin_nested_interpretation() {
+            return false;
+        }
+        self.drawing.extend(id);
+        true
+    }
+
+    pub(crate) fn end_form(&mut self, id: Option<ObjectIdentifier>) {
+        if id.is_some() {
+            self.drawing.pop();
+        }
+        self.end_nested_interpretation();
+    }
+
+    /// AxPDF: the forms `other` is drawing are being drawn here too.
+    pub(crate) fn drawing_in(&mut self, other: &Context<'a>) {
+        self.drawing = other.drawing.clone();
+        self.deep = other.deep;
     }
 
     pub(crate) fn begin_nested_interpretation(&mut self) -> bool {

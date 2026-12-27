@@ -296,7 +296,8 @@ impl<'a> FormXObject<'a> {
             return;
         }
 
-        if !context.begin_nested_interpretation() {
+        let id = self.dict.obj_id();
+        if !context.begin_form(id) {
             return;
         }
 
@@ -307,7 +308,7 @@ impl<'a> FormXObject<'a> {
         let has_oc = xobject_oc(&self.dict, context);
         if has_oc && !context.ocg_state.is_visible() {
             context.ocg_state.pop_scope(ocg_scope);
-            context.end_nested_interpretation();
+            context.end_form(id);
             return;
         }
 
@@ -322,7 +323,7 @@ impl<'a> FormXObject<'a> {
         self.draw_content(resources, context, device);
 
         context.ocg_state.pop_scope(ocg_scope);
-        context.end_nested_interpretation();
+        context.end_form(id);
     }
 
     fn draw_content(
@@ -478,6 +479,7 @@ impl<'a> IsolatedForm<'_, 'a> {
             state,
             self.context.nesting_depth(),
         );
+        ctx.drawing_in(self.context);
         interpret(
             TypedIter::new(self.form.decoded.as_ref()),
             self.resources,

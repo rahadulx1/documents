@@ -8,6 +8,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use hayro_ccitt::{DecodeSettings, Decoder, DecoderContext, EncodingMode};
 
+/// AxPDF: see `decode`.
+const MAX_COLUMNS: u32 = 1 << 20;
+
 pub(crate) fn decode(
     data: &[u8],
     params: &Dict<'_>,
@@ -16,6 +19,11 @@ pub(crate) fn decode(
     let k = params.get::<i32>(K).unwrap_or(0);
 
     let columns = params.get::<usize>(COLUMNS).unwrap_or(1728) as u32;
+    // AxPDF: no fax is a million dots wide. Such a number is damaged: the picture's own width is
+    // taken, and if that is as wide, the picture is made much smaller (the steps after this one
+    // hold several copies: 15 KB took 3 GB and half a minute).
+    let too_wide = columns > MAX_COLUMNS;
+    let columns = if too_wide && image_params.width > 0 { image_params.width } else { columns };
     // `Rows` should match the height of the image, but in case it doesn't,
     // the image height takes precedence (as in other viewers).
     let rows = if image_params.height > 0 {
@@ -27,6 +35,7 @@ pub(crate) fn decode(
     // Patched: an image that would decode to more than the limit is refused, and one of unknown
     // height grows to the limit and no further (16 bytes declared 57825 x 57825: 3.3 GB).
     let max = crate::max_decoded_len();
+    let max = if columns > MAX_COLUMNS { max / 32 } else { max };
     // Without `/Rows` hayro-ccitt decodes until the data ends, each 1 bit of Group 4 another row:
     // it's asked for as many rows as fit in the limit, so it stops there too.
     let row_len = if image_params.is_indexed {

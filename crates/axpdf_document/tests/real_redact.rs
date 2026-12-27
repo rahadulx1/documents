@@ -1,6 +1,9 @@
 //! A word taken out of each of the first pages of real files: it's gone, and what's around it stays.
 //!
-//!   AXPDF_REAL=<folder of PDFs> cargo test --release -p axpdf_document --test real_redact -- --nocapture
+//!   AXPDF_REAL=<folder of PDFs> [AXPDF_KEEP=<folder>] cargo test --release -p axpdf_document --test real_redact -- --nocapture
+//!
+//! `AXPDF_KEEP` saves each redacted file there, with a list of what was marked where, for another
+//! program to look for text under the marks (`tools/check-redacted.py`).
 
 use axpdf_document::Session;
 use std::path::{Path, PathBuf};
@@ -52,10 +55,18 @@ fn try_file(path: &Path, tally: &Mutex<Tally>) {
             let areas = if level { vec![areas.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap()] } else { areas };
             let label = format!("{name} p{} {word:?}", page + 1);
             let before = text(&s, page);
+            let marked = areas.iter().map(|a| a.map(|v| v.to_string()).join(" ")).collect::<Vec<_>>().join(",");
             match s.redact(&vec![(page, areas)]) {
                 Err(e) => tally.lock().unwrap().refused.push(format!("{label}: {}", e.message)),
                 Ok(r) => {
                     let after = text(&s, page);
+                    if let Some(dir) = std::env::var_os("AXPDF_KEEP").map(PathBuf::from) {
+                        let to = dir.join(format!("{name}-{page}-{k}.pdf"));
+                        match s.save_copy(&to, &Default::default()) {
+                            Ok(_) => std::fs::write(to.with_extension("txt"), format!("{}\n{}\n{marked}\n{word}\n", path.display(), page + 1)).unwrap(),
+                            Err(e) => tally.lock().unwrap().bad.push(format!("{label}: not saved: {}", e.message)),
+                        }
+                    }
                     // The same word elsewhere on the page may stay; no more than its letters go
                     // (a comment or a field under it goes as a whole).
                     let gone = before.matches(&word).count() as isize - after.matches(&word).count() as isize;

@@ -234,3 +234,50 @@ fn a_page_without_a_size_prints_as_it_shows() {
         assert!(page.data.as_chunks::<4>().0.iter().any(|p| p[0] < 60), "blank, drawn by us: {ours}");
     }
 }
+
+/// A drawing that draws itself twice, or a long chain of drawings each drawing the next twice, would
+/// take for ever: it's drawn and read soon all the same, and what else is on the page is there.
+#[test]
+fn drawings_inside_one_another_end() {
+    let form = |next: usize, group: &str| format!("<</Type/XObject/Subtype/Form/BBox[0 0 100 100]{group}/Resources<</XObject<</G {next} 0 R>>>>/Length 44>>stream\n/G Do q 0.5 0 0 0.5 25 25 cm /G Do Q       \nendstream");
+    for group in ["", "/Group<</S/Transparency>>", "/Group<</S/Transparency/K true>>", "/Group<</S/Transparency/I true>>"] {
+        for long in [false, true] {
+            let count = if long { 45 } else { 2 };
+            let page = "BT /F 12 Tf 72 700 Td (Still here) Tj ET /G Do";
+            let mut all = vec![
+                "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+                "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 5 0 R>>/XObject<</G 6 0 R>>>>/Contents 4 0 R>>".into(),
+                format!("<</Length {}>>stream\n{page}\nendstream", page.len()),
+                "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".into(),
+            ];
+            // The last goes back to the first, or (the long chain) paints a square.
+            all.extend((0..count - 1).map(|i| form(7 + i, group)));
+            all.push(if long { "<</Type/XObject/Subtype/Form/BBox[0 0 100 100]/Length 14>>stream\n0 0 50 50 re f\nendstream".into() } else { form(6, group) });
+            let mut pdf = String::from("%PDF-1.7\n");
+            for (i, o) in all.iter().enumerate() {
+                pdf += &format!("{} 0 obj{o}\nendobj\n", i + 1);
+            }
+            pdf += &format!("trailer<</Root 1 0 R/Size {}>>\n", all.len() + 1);
+            let began = std::time::Instant::now();
+            let s = Session::from_bytes(pdf.into_bytes()).unwrap();
+            assert!(s.document().text_page(0).unwrap().text().contains("Still here"));
+            let _ = axpdf_document::export::images::render_page_image(s.document(), 0, 72.0, None, axpdf_document::export::images::PageImageFormat::Png, 100, &Default::default());
+            assert!(began.elapsed().as_secs() < 30);
+        }
+    }
+}
+
+/// A small fax picture that says it's two billion dots wide shows soon, and in little memory.
+#[test]
+fn a_fax_picture_with_a_damaged_width_shows_soon() {
+    for width in ["421", "2147483647"] {
+        let data = "\0\u{1}".repeat(40);
+        let pdf = format!("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</XObject<</I 5 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length 32>>stream\nq 250 0 0 190 40 400 cm /I Do Q \nendstream endobj\n5 0 obj<</Type/XObject/Subtype/Image/ImageMask true/BitsPerComponent 1/Width {width}/Height 320/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 99999999999999999999>>/Length {}>>stream\n{data}\nendstream endobj\ntrailer<</Root 1 0 R/Size 6>>\n", data.len());
+        let s = Session::from_bytes(pdf.into_bytes()).unwrap();
+        let began = std::time::Instant::now();
+        let page = s.document().render_complete(&axpdf_document::core::RenderRequest::page(0, 1.0), &Default::default());
+        println!("width {width}: {} in {:?}", page.is_ok(), began.elapsed());
+        assert!(began.elapsed().as_secs() < 20);
+    }
+}
