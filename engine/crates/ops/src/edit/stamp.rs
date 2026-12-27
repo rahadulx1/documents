@@ -232,6 +232,51 @@ pub(crate) fn add_resource(d: &mut EditDoc, page: Ref, pd: &mut Dict, cat: &[u8]
     name
 }
 
+/// AxPDF: the operators that close what the content streams `parts` leave open; and the content
+/// without the `Q`s that close nothing, which viewers ignore, when it has some: they would close
+/// the `q` it is wrapped in.
+fn left_open(d: &EditDoc, parts: &[Obj]) -> (Vec<u8>, Option<Vec<u8>>) {
+    let mut own = Vec::new();
+    for p in parts {
+        if let Obj::Stream(s) = d.resolve(p) {
+            own.extend(d.stream_decoded(&s).unwrap_or_default());
+            own.push(b'\n');
+        }
+    }
+    let (mut depth, mut marked, mut text, mut strays) = (0usize, 0usize, false, false);
+    let mut ops = hayro_interpret::hayro_syntax::content::UntypedIter::new(&own);
+    while let Some(op) = ops.next() {
+        match &op.operator[..] {
+            b"q" => depth += 1,
+            b"Q" if depth == 0 => strays = true,
+            b"Q" => depth -= 1,
+            b"BMC" | b"BDC" => marked += 1,
+            b"EMC" => marked = marked.saturating_sub(1),
+            b"BT" => text = true,
+            b"ET" => text = false,
+            _ => {}
+        }
+    }
+    let mut closing = Vec::new();
+    if text { closing.extend_from_slice(b"ET\n") }
+    for _ in 0..marked { closing.extend_from_slice(b"EMC\n") }
+    for _ in 0..depth { closing.extend_from_slice(b"Q\n") }
+    let tidied = strays.then(|| {
+        let (ops, spans, _) = super::content::parse_spans(&own);
+        let mut depth = 0usize;
+        for (op, span) in ops.iter().zip(spans) {
+            match op.operator.as_str() {
+                "q" => depth += 1,
+                "Q" if depth == 0 => own[span].fill(b' '),
+                "Q" => depth -= 1,
+                _ => {}
+            }
+        }
+        own
+    });
+    (closing, tidied)
+}
+
 /// Add content after (or before, `under`) the page's own, the original wrapped in q/Q.
 pub(crate) fn add_content(d: &mut EditDoc, pd: &mut Dict, content: &[u8], under: bool) {
     let existing: Vec<Obj> = match pd.get(b"Contents").cloned() {
@@ -247,9 +292,16 @@ pub(crate) fn add_content(d: &mut EditDoc, pd: &mut Dict, content: &[u8], under:
         list.push(Obj::Ref(new_stream(d, content)));
         list.extend(existing);
     } else {
+        // AxPDF: what the page's own content leaves open would hold what is added.
+        let (closing, tidied) = left_open(d, &existing);
         list.push(Obj::Ref(new_stream(d, b"q\n")));
-        list.extend(existing);
-        let mut tail = b"\nQ\n".to_vec();
+        match tidied {
+            Some(own) => list.push(Obj::Ref(new_stream(d, &own))),
+            None => list.extend(existing),
+        }
+        let mut tail = b"\n".to_vec();
+        tail.extend(closing);
+        tail.extend_from_slice(b"Q\n");
         tail.extend_from_slice(content);
         list.push(Obj::Ref(new_stream(d, &tail)));
     }

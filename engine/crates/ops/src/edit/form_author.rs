@@ -1429,11 +1429,17 @@ fn normal_appearance(d: &mut EditDoc, wd: &Dict) -> Option<Ref> {
         }
         other => other,
     };
-    match chosen {
-        Obj::Ref(r) => Some(r),
-        Obj::Stream(s) => Some(d.add(Obj::Stream(s))),
-        _ => None,
+    let r = match chosen {
+        Obj::Ref(r) => r,
+        Obj::Stream(s) => d.add(Obj::Stream(s)),
+        _ => return None,
+    };
+    // AxPDF: some programs leave the type out, which only an appearance is drawn without.
+    if let Some(Obj::Stream(mut s)) = d.get(r) && s.dict.name(b"Subtype") != Some(b"Form") {
+        s.dict.set("Subtype", Obj::name(b"Form"));
+        d.set(r, Obj::Stream(s));
     }
+    Some(r)
 }
 
 fn numbers(d: &EditDoc, o: &Obj) -> Vec<f64> {

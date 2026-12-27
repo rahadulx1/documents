@@ -15,6 +15,7 @@ Everything known that is missing or works differently than you might expect.
 
 ## Reading
 
+- A document with a page that can't be read can be read, but not changed.
 - Pages can't be turned on screen only: turning a page changes the document.
 - A picture is copied or saved out with *Edit content*, not while reading.
 

@@ -300,3 +300,38 @@ fn what_follows_on_a_line_moves_along() {
     assert!((where_is(&s, "$250")[0] - where_is(&s, "due:")[2] - gap).abs() < 0.5);
     assert_eq!(far, where_is(&s, "Far"));
 }
+
+/// A page whose own drawing never closes what it opened: what is added must not be caught in it.
+#[test]
+fn what_is_added_isnt_caught_in_an_open_state() {
+    use axpdf_document::ops::edit::{Anchor, StampFont, StampSpec};
+    for open in ["q 0 0 5 5 re W n q 3 0 0 3 400 400 cm", "Q Q q 0 0 5 5 re W n", "q (q Q \\) Q) Tj 0 0 5 5 re W n", "0 0 5 5 re W n"] {
+        let content = format!("{open} BT /F1 12 Tf 72 700 Td (Own) Tj ET");
+        let all = [
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".into(),
+            format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".into(),
+        ];
+        let mut b = "%PDF-1.7\n".to_string();
+        let mut at = vec![];
+        for (i, o) in all.iter().enumerate() {
+            at.push(b.len());
+            b += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let x = b.len();
+        b += &format!("xref\n0 {}\n0000000000 65535 f \n", all.len() + 1);
+        for a in at { b += &format!("{a:010} 00000 n \n") }
+        b += &format!("trailer<</Size {}/Root 1 0 R>>\nstartxref\n{x}\n%%EOF\n", all.len() + 1);
+        let ink = |s: &Session| {
+            let p = s.document().render(&axpdf_document::core::RenderRequest::page(0, 1.0), &axpdf_document::core::CancelToken::new()).unwrap();
+            p.data.chunks(4).enumerate().filter(|(i, c)| c[0] < 128 && (380..460).contains(&(i / p.width as usize))).count()
+        };
+        let mut s = Session::from_bytes(b.into_bytes()).unwrap();
+        assert_eq!(ink(&s), 0);
+        let spec = StampSpec { font: StampFont::Helvetica, size: 40.0, color: [0.0; 3], opacity: 1.0, rotate: 0.0, anchor: Anchor::Center, margin: 0.0, offset: (0.0, 0.0), under: false, face: None, origin: None, invisible: false, letter_spacing: 0.0, ocg: None, artifact_subtype: None };
+        s.apply(Op::Stamp { items: vec![(0, "Added".into())], spec }).unwrap();
+        assert!(ink(&s) > 300, "{open}: {} pixels", ink(&s));
+    }
+}

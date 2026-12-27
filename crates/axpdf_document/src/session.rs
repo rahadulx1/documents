@@ -145,6 +145,11 @@ impl Session {
         if self.edit.is_none() {
             let pdf = self.base.engine_pdf().ok_or_else(|| Error::new(ErrorKind::Unsupported, "this document can't be edited"))?;
             let doc = reader_ops::edit::open_engine(pdf, self.password.as_deref(), self.path.as_deref())?;
+            // A page that can't be read has its place on the screen but none in the editor: every
+            // change after it would land on the page next to the one meant.
+            if doc.page_count() != self.base.page_count() {
+                return Err(Error::new(ErrorKind::Unsupported, "a page of this document is damaged, so it can be read but not changed"));
+            }
             if self.saved_mark != u64::MAX {
                 self.saved_mark = doc.state_mark();
             }
@@ -321,7 +326,14 @@ impl Session {
         if keep {
             self.keep_password(&mut o)?;
         }
-        let mut report = self.editor()?.save(&path, in_place, &o)?;
+        let mut report = match self.editor()?.save(&path, in_place, &o) {
+            // An update added to a damaged file may not read back. Written anew it does.
+            Err(e) if o.mode != reader_ops::edit::SaveMode::Rewrite && e.message.contains(": not saved: ") => {
+                o.mode = reader_ops::edit::SaveMode::Rewrite;
+                self.editor()?.save(&path, in_place, &o)?
+            }
+            r => r?,
+        };
         tell_of_signatures(&mut report);
         // After a rewrite, or in a new place, the file on disk is a different document from the
         // one the edits were made on: go on from the file. After an update it still begins with

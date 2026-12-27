@@ -339,6 +339,89 @@ fn a_save_keeps_the_mark_of_the_web() {
     }
 }
 
+/// A page that can't be read keeps its place on the screen and has none in the editor. A change
+/// meant for the page after it must not land one page on.
+#[test]
+fn a_document_with_an_unreadable_page_isnt_changed() {
+    let page = |t: &str| format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]{t}>>");
+    let all = ["<</Type/Catalog/Pages 2 0 R>>".to_string(), "<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>".into(), page(""), page("/Contents 9 0 R )"), page("")];
+    let (mut b, mut at) = ("%PDF-1.7\n".to_string(), vec![]);
+    for (i, o) in all.iter().enumerate() {
+        at.push(b.len());
+        b += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let x = b.len();
+    b += "xref\n0 6\n0000000000 65535 f \n";
+    for a in at { b += &format!("{a:010} 00000 n \n") }
+    b += &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{x}\n%%EOF\n");
+    let mut s = Session::from_bytes(b.into_bytes()).unwrap();
+    let r = s.apply(note(2, "for the last page".into()));
+    // Either every page is there for the editor too, or nothing is changed.
+    match r {
+        Ok(_) => assert_eq!(s.editor().unwrap().page_count(), 3),
+        Err(e) => assert!(e.message.contains("damaged"), "{}", e.message),
+    }
+    assert_eq!(s.document().page_count(), 3);
+}
+
+/// Files damaged the way old programs, mail and downloads damage them: what opens can be changed
+/// and saved.
+#[test]
+fn a_damaged_file_that_opens_can_be_saved() {
+    let whole = {
+        let all = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>", "<</Length 41>>stream\nBT /F1 12 Tf 72 300 Td (Still here) Tj ET  \nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+        let (mut b, mut at) = ("%PDF-1.7\n".to_string(), vec![]);
+        for (i, o) in all.iter().enumerate() {
+            at.push(b.len());
+            b += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let x = b.len();
+        b += "xref\n0 6\n0000000000 65535 f \n";
+        for a in at { b += &format!("{a:010} 00000 n \n") }
+        b + &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{x}\n%%EOF\n")
+    };
+    let x = whole.rfind("xref\n0 6").unwrap();
+    let start = |to: &str| format!("{}startxref\n{to}\n%%EOF\n", &whole[..whole.find("startxref").unwrap()]);
+    let damaged = [
+        ("sound", whole.clone()),
+        ("a start that is off", start(&(x + 3).to_string())),
+        ("a start before the table", start(&(x - 9).to_string())),
+        ("a start past the end", start("999999")),
+        ("a start of nothing", start("0")),
+        ("words before it", format!("Mail header: x\r\n\r\n{whole}")),
+        ("words after it", format!("{whole}{}", "\0".repeat(3000))),
+        ("cut before the table", whole[..x].to_string()),
+        ("cut in the table", whole[..x + 60].to_string()),
+        ("a table that is off", whole.replace("%PDF-1.7\n", "%PDF-1.7\n%%%%%%%\n")),
+        ("lines ended otherwise", whole.replace('\n', "\r\n")),
+        ("a table numbered from one", whole.replace("xref\n0 6", "xref\n1 6")),
+        ("a table in the line of an object", whole.replace("endobj\nxref", "endobj xref")),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut wrong = vec![];
+    for (what, b) in damaged {
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, b).unwrap();
+        let mut go = || -> Result<(), String> {
+            let mut s = Session::open(&path, None).map_err(|_| "doesn't open")?;
+            let was = pages(&mut s)[0].0.clone();
+            // Twice, the second on top of the first, then from the file.
+            for n in 0..2 {
+                s.apply(note(0, format!("note {n}"))).map_err(|e| e.message)?;
+                s.save(None, SaveKind::Normal).map_err(|e| e.message)?;
+            }
+            let mut s = Session::open(&path, None).map_err(|_| "doesn't open again")?;
+            s.apply(note(0, "note 2".into())).map_err(|e| e.message)?;
+            s.save(None, SaveKind::Normal).map_err(|e| e.message)?;
+            let now = pages(&mut Session::open(&path, None).map_err(|_| "doesn't open at last")?);
+            if was != "Stillhere" || now[0].0 != was || now[0].2.len() != 3 { return Err(format!("{was:?} became {now:?}")) }
+            Ok(())
+        };
+        if let Err(e) = go() { wrong.push(format!("{what}: {e}")) }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// 1 KB whose picture asked for 2.7 GB and 7 seconds.
 #[test]
 fn a_damaged_scan_is_drawn_at_once() {

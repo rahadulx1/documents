@@ -4,6 +4,8 @@
 
 - Flattening a form lost the values of fields whose program had left drawing them to the reader, and showed the values of hidden fields.
 - You are told when a copy of a signed document is without its signature.
+- Text, stamps and pictures added to a page weren't seen when the page's own drawing left something open.
+- In a document with a page that can't be read, a change went to the page next to the one meant. Such a document is now only read.
 - Taking comments out under *Hidden data* also took links away, and form fields off the page.
 - Fields on a page you deleted are no longer in the form's exported data before you save.
 
