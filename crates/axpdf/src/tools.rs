@@ -131,7 +131,7 @@ fn comment(d: &EditDoc, page: usize, index: usize) -> Done<annots::PageAnnot> {
 }
 
 fn is_comment(a: &PageAnnot) -> bool {
-    !matches!(a.subtype.as_str(), "Link" | "Widget" | "Popup" | "TrapNet" | "PrinterMark") && a.reply_to.is_none()
+    axpdf_document::protect::is_comment(&a.subtype) && a.reply_to.is_none()
 }
 
 /// A line of the comment list.

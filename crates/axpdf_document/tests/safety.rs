@@ -16,8 +16,17 @@ impl Dice {
     }
 }
 
-/// What a reader would see of each page: its words, its size as turned, its comments.
+/// What a reader would see of each page: its words, its size as turned, its comments; then what
+/// the form holds and how many links and pictures there are.
 fn look(s: &mut Session) -> Vec<(String, [i32; 2], Vec<String>)> {
+    let mut all = pages(s);
+    let mut form: Vec<String> = s.fields().unwrap().iter().map(|f| format!("{} = {}", f.name, axpdf_document::forms::text_of(&f.value))).collect();
+    form.sort();
+    let parts: Vec<_> = (0..all.len()).map(|p| s.parts(p, &[]).map_or("can't be edited".into(), |p| format!("{} links, {} pictures", p.links.len(), p.images.len()))).collect();
+    all.push((form.join("; "), [0, 0], parts));
+    all
+}
+fn pages(s: &mut Session) -> Vec<(String, [i32; 2], Vec<String>)> {
     let doc = s.document().clone();
     (0..doc.page_count())
         .map(|p| {
@@ -48,7 +57,8 @@ fn change(s: &mut Session, d: &mut Dice, n: usize) {
         3 if pages < 12 => s.apply(Op::InsertBlank { at: page, count: 1, size: [300.0, 400.0] }).map(drop),
         4 | 5 => s.apply(note(page, format!("note {n}"))).map(drop),
         6 => {
-            let list = annots::list(s.editor().unwrap(), page).unwrap();
+            let mut list = annots::list(s.editor().unwrap(), page).unwrap();
+            list.retain(|a| a.subtype != "Widget");
             if list.is_empty() { Ok(()) } else { s.apply(Op::DeleteAnnots { items: vec![(page, list[d.roll(list.len())].annot)] }).map(drop) }
         }
         // Several at once, one step to undo.
@@ -58,6 +68,121 @@ fn change(s: &mut Session, d: &mut Dice, n: usize) {
         }),
     }
     .unwrap_or_else(|e| panic!("change {n}: {}", e.message));
+}
+
+fn plain_look() -> axpdf_document::content::Look {
+    axpdf_document::content::Look { family: "Helvetica".into(), size: 12.0, bold: false, italic: false, color: [0.0; 3], align: axpdf_document::content::Set::Left, leading: 1.2 }
+}
+
+/// Changes to what pages say, forms, links and pictures. One that is refused says so.
+fn rich_change(s: &mut Session, d: &mut Dice, n: usize) -> axpdf_document::core::Result<()> {
+    use axpdf_document::content::Restyle;
+    use axpdf_document::ops::edit::forms::{Kind, Value};
+    let page = d.roll(s.document().page_count());
+    let parts = s.parts(page, &[])?;
+    match d.roll(9) {
+        0 | 1 if !parts.text.is_empty() => s.set_words(page, &parts.text[d.roll(parts.text.len())], &format!("Changed to say {n} here, which is somewhat longer than it was")).map(drop),
+        2 if !parts.text.is_empty() => s.restyle(page, &parts.text[d.roll(parts.text.len())], &Restyle { size: Some(9.0 + d.roll(9) as f64), bold: Some(d.roll(2) == 0), ..Default::default() }).map(drop),
+        3 => {
+            let all = s.fields()?;
+            let Some(f) = (!all.is_empty()).then(|| all[d.roll(all.len())].clone()) else { return Ok(()) };
+            let v = match f.kind { Kind::Text { .. } => Value::Text(format!("typed {n}")), _ => return Ok(()) };
+            s.fill(&[(f.name, v)]).map(drop)
+        }
+        4 => {
+            let t = s.document().text_page(page)?;
+            let word: Vec<_> = t.chars.iter().skip(d.roll(t.chars.len().max(1))).skip_while(|c| !c.c.is_alphanumeric()).take_while(|c| c.c.is_alphanumeric()).collect();
+            if word.is_empty() { return Ok(()) }
+            s.redact(&vec![(page, axpdf_document::protect::lines_of(word.iter().map(|c| c.quad.bbox())))]).map(drop)
+        }
+        5 => {
+            let mut out = vec![];
+            let mut e = png::Encoder::new(&mut out, 4, 4);
+            e.set_color(png::ColorType::Grayscale);
+            e.write_header().unwrap().write_image_data(&[n as u8 * 9; 16]).unwrap();
+            s.add_image(page, [20.0, 200.0, 60.0, 240.0], axpdf_document::ops::edit::picture::ImageData { name: "a.png".into(), bytes: std::sync::Arc::new(out) })
+        }
+        6 => s.add_words(page, [40.0, 250.0, 280.0, 250.0], &format!("Added {n}"), &plain_look(), 1.2).map(drop),
+        7 if !parts.links.is_empty() => s.delete_link(page, 0),
+        8 if !parts.images.is_empty() => s.reshape_image(page, 0, Some([25.0, 205.0, 55.0, 235.0])),
+        _ => { change(s, d, n); Ok(()) }
+    }
+}
+
+/// A form with words, comments and links, kept with a password now and then.
+fn rich_start(path: &Path) -> Session {
+    use axpdf_document::ops::edit::form_author::{FieldKindSpec, FieldSpec};
+    let mut s = Session::from_bytes(blank_pdf(300.0, 400.0)).unwrap();
+    s.apply(Op::InsertBlank { at: 1, count: 2, size: [300.0, 400.0] }).unwrap();
+    for p in 0..3 {
+        for (y, w) in [(40.0, "The first paragraph of page"), (90.0, "Another one with other words on page")] {
+            s.add_words(p, [40.0, y, 280.0, y], &format!("{w} {p}."), &plain_look(), 1.2).unwrap();
+        }
+    }
+    let field = |name: &str, page: usize| FieldSpec { name: name.into(), label: None, page, rect: [40.0, 300.0, 240.0, 320.0], kind: FieldKindSpec::Text { multiline: false, password: false, comb: false, max_len: None, default: None }, read_only: false, required: false, hidden: false, no_export: false, look: Default::default() };
+    s.apply(Op::AddFields { specs: vec![field("name", 0), field("town", 2)] }).unwrap();
+    s.save(Some(path), SaveKind::Normal).unwrap();
+    Session::open(path, None).ok().unwrap()
+}
+
+/// As `sequences`, with every kind of change, passwords set and taken off, and what is kept
+/// against a crash brought back and compared.
+fn rich_sequences(from: u64, count: u64) {
+    use axpdf_document::ops::edit::EncryptOptions;
+    let dir = tempfile::tempdir().unwrap();
+    let keep = dir.path().join("recovery");
+    let (mut refused, mut brought_back) = (0, 0);
+    for seed in from..from + count {
+        let mut d = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let path = dir.path().join("a.pdf");
+        let _ = std::fs::remove_file(&path);
+        axpdf_document::recovery::forget(&keep, &path);
+        let mut s = rich_start(&path);
+        let mut password: Option<&str> = None;
+        let (mut past, mut at) = (vec![look(&mut s)], 0);
+        for n in 0..10 {
+            let now = s.snapshot(axpdf_document::Changed::Nothing);
+            match d.roll(12) {
+                0 | 1 if at > 0 && now.can_undo => { s.undo().unwrap(); at -= 1 }
+                2 if at + 1 < past.len() && now.can_redo => { s.redo().unwrap(); at += 1 }
+                3 | 4 => {
+                    let kind = match d.roll(6) {
+                        0 => SaveKind::Compact,
+                        1 => {
+                            password = Some("open");
+                            SaveKind::Encrypt(EncryptOptions { user_password: "open".into(), owner_password: "change".into(), print: true, print_high_quality: true, modify: true, copy: true, annotate: true, fill_forms: true, accessibility: true, assemble: true, encrypt_metadata: true })
+                        }
+                        2 if password.is_some() => { password = None; SaveKind::Unprotect }
+                        _ => SaveKind::Normal,
+                    };
+                    s.save(None, kind).unwrap_or_else(|e| panic!("sequence {seed}, step {n}: {}", e.message));
+                    let mut again = Session::open(&path, password).unwrap_or_else(|_| panic!("sequence {seed}, step {n}: doesn't open again"));
+                    assert_eq!(look(&mut again), past[at], "sequence {seed}, step {n}: the saved file differs");
+                    // Going on from the file; undoing past a save is `sequences`' to try.
+                    (s, past, at) = (again, vec![past.swap_remove(at)], 0);
+                }
+                5 | 6 => {
+                    s.keep_recovery(&keep).unwrap_or_else(|e| panic!("sequence {seed}, step {n}: {}", e.message));
+                    if let Some(l) = axpdf_document::recovery::left(&keep, |_| false).first().filter(|_| s.is_modified() && !s.has_redaction()) {
+                        assert_eq!(l.lost, None, "sequence {seed}, step {n}");
+                        let mut back = l.restore(password).unwrap_or_else(|_| panic!("sequence {seed}, step {n}: not brought back"));
+                        assert_eq!(look(&mut back), past[at], "sequence {seed}, step {n}: brought back differently");
+                        brought_back += 1;
+                    }
+                }
+                _ => match rich_change(&mut s, &mut d, n) {
+                    Ok(()) => if s.snapshot(axpdf_document::Changed::Nothing).revision != now.revision {
+                        past.truncate(at + 1);
+                        past.push(look(&mut s));
+                        at += 1;
+                    },
+                    Err(_) => refused += 1,
+                },
+            }
+            assert_eq!(look(&mut s), past[at], "sequence {seed}, step {n}");
+        }
+    }
+    println!("{count} sequences, {refused} changes refused, {brought_back} brought back");
 }
 
 fn sequences(from: u64, count: u64) {
@@ -119,6 +244,25 @@ fn sequences(from: u64, count: u64) {
 }
 
 // A thousand, in parts that run side by side.
+#[test]
+fn rich_runs_1() {
+    rich_sequences(first(), many());
+}
+#[test]
+fn rich_runs_2() {
+    rich_sequences(first() + many(), many());
+}
+#[test]
+fn rich_runs_3() {
+    rich_sequences(first() + 2 * many(), many());
+}
+/// `AXPDF_RUNS=<n>` tries that many in each part, `AXPDF_FIRST=<n>` starts elsewhere.
+fn many() -> u64 {
+    std::env::var("AXPDF_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(12)
+}
+fn first() -> u64 {
+    std::env::var("AXPDF_FIRST").ok().and_then(|n| n.parse().ok()).unwrap_or(1)
+}
 #[test]
 fn random_runs_1() {
     sequences(1, 250);

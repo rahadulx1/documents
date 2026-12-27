@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- Taking comments out under *Hidden data* also took links away, and form fields off the page.
+- Fields on a page you deleted are no longer in the form's exported data before you save.
+
 ## [0.5.1] - 2026-12-27
 
 **If you redacted a document with 0.5.0, do it again from the original with this version.** 0.5.0 took the words off the page, but could leave copies of them elsewhere in the file.

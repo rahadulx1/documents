@@ -276,3 +276,20 @@ fn a_time_service_confirms_the_time() {
     println!("{:?} {:?}", told.verdict, told.lines);
     assert!(told.lines.iter().any(|l| l.contains("confirmed by a time service")));
 }
+
+/// Taking the comments out leaves the form and the links, which aren't comments.
+#[test]
+fn taking_comments_out_leaves_the_form() {
+    use axpdf_document::ops::edit::form_author::{FieldKindSpec, FieldSpec};
+    use axpdf_document::ops::edit::links::{LinkSpec, LinkTarget};
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = page(dir.path());
+    s.apply(Op::AddFields { specs: vec![FieldSpec { name: "name".into(), label: None, page: 0, rect: [40.0, 300.0, 240.0, 320.0], kind: FieldKindSpec::Text { multiline: false, password: false, comb: false, max_len: None, default: None }, read_only: false, required: false, hidden: false, no_export: false, look: Default::default() }] }).unwrap();
+    s.set_link(0, None, LinkSpec { rect: [10.0, 10.0, 60.0, 30.0], target: LinkTarget::Uri("https://example.com".into()), border_width: 0.0, border_color: None, highlight: None, ocg: None }).unwrap();
+    s.apply(Op::AddMarkup { page: 0, markup: Markup { shape: Shape::Note([50.0, 50.0]), contents: Some("a remark".into()), ..Default::default() }, id: "x".into(), date: "D:20261227000000Z".into() }).unwrap();
+    s.remove_hidden(&[HiddenKind::Comments]).unwrap();
+    assert!(!s.hidden_data().unwrap().iter().any(|h| h.kind == HiddenKind::Comments));
+    let fields = s.fields().unwrap();
+    assert!(fields.len() == 1 && fields[0].widgets.len() == 1 && fields[0].widgets[0].in_annots, "the field is still on the page");
+    assert_eq!(s.parts(0, &[]).unwrap().links.len(), 1);
+}

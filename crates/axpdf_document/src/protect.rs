@@ -179,6 +179,11 @@ pub struct HiddenData {
     pub usual: bool,
 }
 
+/// Whether an annotation of this kind is a comment: not a link, a form's field or a printer's mark.
+pub fn is_comment(subtype: &str) -> bool {
+    !matches!(subtype, "Link" | "Widget" | "Popup" | "TrapNet" | "PrinterMark")
+}
+
 /// How to sign.
 pub struct Signing<'a> {
     pub identity: &'a Identity,
@@ -394,7 +399,7 @@ impl Session {
         if s.incremental_updates > 0 {
             add(HiddenKind::EarlierVersions, true, many(s.incremental_updates, "earlier version", "earlier versions"));
         }
-        let comments: usize = s.annotation_types.iter().filter(|(k, _)| !matches!(k.as_str(), "Link" | "Widget" | "Popup")).map(|(_, n)| n).sum();
+        let comments: usize = s.annotation_types.iter().filter(|(k, _)| is_comment(k)).map(|(_, n)| n).sum();
         if comments > 0 {
             add(HiddenKind::Comments, true, many(comments, "comment", "comments"));
         }
@@ -437,7 +442,7 @@ impl Session {
                     HiddenKind::Comments => {
                         let mut items = vec![];
                         for p in 0..pages {
-                            items.extend(annots::list(s.editor()?, p)?.into_iter().map(|a| (p, a.annot)));
+                            items.extend(annots::list(s.editor()?, p)?.into_iter().filter(|a| is_comment(&a.subtype)).map(|a| (p, a.annot)));
                         }
                         if !items.is_empty() { s.apply(Op::DeleteAnnots { items })?; }
                     }

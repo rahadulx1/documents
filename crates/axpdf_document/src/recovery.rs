@@ -85,7 +85,7 @@ impl Session {
         let Some(path) = self.path().map(Path::to_path_buf) else { return Ok(()) };
         let io = |e: std::io::Error| Error::new(ErrorKind::Io, e.to_string());
         if !self.is_modified() {
-            return journal::remove(dir, &path).map_err(io);
+            return if dir.is_dir() { journal::remove(dir, &path).map_err(io) } else { Ok(()) };
         }
         let (opened, saved) = (self.opened_mtime(), self.was_saved());
         Journal::keep(self.editor()?, &path, opened, saved, dir)

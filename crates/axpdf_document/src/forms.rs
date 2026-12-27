@@ -66,7 +66,14 @@ pub fn value_for(f: &FormField, text: &str) -> Option<Value> {
 
 impl Session {
     pub fn fields(&mut self) -> Result<Vec<FormField>> {
-        Ok(certificate::fields_with_signatures(self.editor()?))
+        let ed = self.editor()?;
+        let mut fields = certificate::fields_with_signatures(ed);
+        // Those of deleted pages stay in the document until it is saved, for undo. They are no
+        // longer part of the form.
+        if !ed.picks().iter().enumerate().all(|(i, p)| (p.source, p.page) == (0, i)) || ed.picks().len() != ed.source(0).page_refs().len() {
+            fields.retain(|f| f.widgets.iter().any(|w| w.page.is_some()));
+        }
+        Ok(fields)
     }
 
     /// Fill fields in, running the form's own calculations and checks where it has any. A value a
