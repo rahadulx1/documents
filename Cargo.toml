@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["engine/crates/*", "crates/*"]
-exclude = ["engine/vendor", "spike"]
+exclude = ["engine/vendor", "vendor", "spike"]
 
 [workspace.package]
 edition = "2024"
@@ -30,6 +30,10 @@ incremental = false
 strip = true
 
 [patch.crates-io]
+# The interface library's Windows part: windows are asked for a frame while something wants one, not
+# at every refresh of the screen for ever. What changed is in vendor/gpui-pre-windows.patch.
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+
 # Our patches to vendored crates: vendor/CRATE.patch against its crates.io release, regenerated
 # with scripts/vendor-patch.sh. Each fix is commented where it's made; all are worth proposing upstream.
 # hayro-syntax: decoders stop at 1 GiB a stream (a 400 KB flate bomb took 3 GB), and the image

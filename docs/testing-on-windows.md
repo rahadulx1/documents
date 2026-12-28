@@ -45,7 +45,7 @@ Tick what works. For anything else, note its number and go on with the next.
 ### Start and open
 
 - [ ] **1.** The window shows within about a second. Text and icons are sharp, also when Windows' display scale is 125% or 150%.
-- [ ] **2.** In Explorer, right-click a PDF, *Open with*, Documents: it opens. It gets a window of its own even when Documents is already open; that is a known limit.
+- [ ] **2.** In Explorer, right-click a PDF, *Open with*, Documents: it opens. Do the same with a second PDF: it becomes a tab in the window that is there, and the window comes to the front, also when it was minimised.
 - [ ] **3.** Open three documents with Ctrl+O. Ctrl+Tab and Ctrl+Shift+Tab go between them.
 
 ### Read
@@ -254,7 +254,8 @@ It opens a document, searches, turns a page, undoes it, and opens Properties and
 without printing. **Look at each picture** in `target\pictures`: sharp text, no
 cut-off words, nothing overlapping. If a `crash.log` is there, it goes into the report.
 
-Then what it uses while nothing happens (target: under 0.5% of the processor):
+Then what it uses while nothing happens (target: under 0.5% of one core). Close Documents
+first: started a second time, it hands its document to the window that is open and ends.
 
 ```powershell
 $app = Start-Process $exe -ArgumentList (Resolve-Path docs\sample.pdf) -PassThru

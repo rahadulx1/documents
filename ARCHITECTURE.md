@@ -100,7 +100,7 @@ Two reference machines: this Mac (M2, 8 GB) and your Windows PC. **An 8 GB machi
 | Merge 100 files, 5,000 pages in total | under 10 s |
 | Memory, Book open | under 400 MB |
 | Memory, Scan open | under 700 MB, whatever its length |
-| Idle | under 0.5% CPU |
+| Idle | under 0.5% of one core |
 | Longest time the window may be held | 50 ms, for any command |
 
 The comparison with Foxit is still to be made: it needs a Windows PC that has it. A target that proves wrong is changed in this file with the reason, not dropped silently.

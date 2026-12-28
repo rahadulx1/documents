@@ -21,6 +21,8 @@ mod protect;
 mod rescue;
 mod ribbon;
 mod settings;
+#[cfg(windows)]
+mod single_instance;
 mod spell;
 mod split;
 mod theme;
@@ -38,10 +40,15 @@ use std::path::PathBuf;
 fn main() {
     settings::log_faults();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let (tx, asked) = async_channel::unbounded::<Vec<String>>();
+    // Files asked for later: by the Mac, or on Windows by a second launch, which ends at once.
+    let (tx, asked) = async_channel::unbounded::<Vec<PathBuf>>();
+    #[cfg(windows)]
+    if matches!(single_instance::claim(&files, &tx), single_instance::Launch::HandedOff) {
+        return;
+    }
     let app = gpui_platform::application().with_assets(theme::Assets);
     app.on_open_urls(move |urls| {
-        let _ = tx.try_send(urls);
+        let _ = tx.try_send(urls.iter().map(|u| file_of(u)).collect());
     });
     app.run(move |cx: &mut App| {
         field::bind(cx);
@@ -55,10 +62,9 @@ fn main() {
         })
         .detach();
         cx.spawn(async move |cx| {
-            let Ok(window) = window.await else { return };
-            while let Ok(urls) = asked.recv().await {
-                let files = urls.iter().map(|u| file_of(u)).collect();
-                let _ = window.update(cx, |m: &mut app::Main, w, cx| m.open_files(files, w, cx));
+            if window.await.is_err() { return }
+            while let Ok(files) = asked.recv().await {
+                cx.update(|cx| app::open_asked(files, cx));
             }
         })
         .detach();

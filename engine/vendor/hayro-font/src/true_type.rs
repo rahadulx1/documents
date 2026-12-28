@@ -494,12 +494,16 @@ pub(crate) fn read_widths(dict: &Dict<'_>, descriptor: &Dict<'_>) -> Option<(Vec
     if let (Some(fc), Some(lc), Some(w)) = (first_char, last_char, widths_arr) {
         let iter = w.iter::<f32>().take(lc.checked_sub(fc)?.checked_add(1)?);
 
-        for _ in 0..fc {
-            widths.push(Width::Missing);
-        }
+        // AxPDF: letters of these fonts are one byte, so a first one past that leaves all of them
+        // without a width (a damaged one of two billion filled the memory).
+        if fc <= u8::MAX as usize {
+            for _ in 0..fc {
+                widths.push(Width::Missing);
+            }
 
-        for w in iter {
-            widths.push(Width::Value(w));
+            for w in iter {
+                widths.push(Width::Value(w));
+            }
         }
 
         while widths.len() <= (u8::MAX as usize) + 1 {

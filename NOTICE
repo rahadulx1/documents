@@ -8,4 +8,7 @@ engine/LICENSE-APACHE. engine/UPSTREAM.md lists the version and our changes.
 
 engine/vendor/ holds modified copies of open-source crates; each keeps its own
 licence, and the .patch file beside it shows the changes.
+vendor/gpui-pre-windows is the Windows part of GPUI, Zed's interface library
+(https://github.com/zed-industries/zed), Apache-2.0, with a change of ours: see
+vendor/gpui-pre-windows.patch. Its licence is in its folder.
 engine/models/ocr holds PP-OCR models (Apache-2.0); see the notes there.

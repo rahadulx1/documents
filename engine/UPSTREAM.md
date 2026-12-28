@@ -45,6 +45,7 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/core/src/hayro/render/path.rs`: a dashed line with too many dashes even in view is drawn whole (`visible_dashes`).
 - `crates/core/src/hayro/render/canvas.rs`, `render/mod.rs`: paths over a billion pixels across are cut into lines (`cut_down`). `render/paint.rs`: every kind of mesh stops when cancelled.
 - `vendor/hayro-syntax/src/content/mod.rs`: looking ahead from an inline image goes two deep (`AHEAD`). `vendor/hayro-syntax/src/filter/ccitt.rs`: a fax picture far higher than its data can fill is made small (not in `hayro-syntax.patch`).
+- `vendor/hayro-font/src/true_type.rs`: widths that start past the last one-byte letter are none (`read_widths`; not in `hayro-font.patch`).
 - `crates/export/src/doc.rs`: a line of code is indented 200 spaces at most.
 - `crates/core/src/search.rs`: vowel signs of the scripts of South and Southeast Asia count as letters (`spells`).
 - `crates/ops/src/edit/redact.rs`: text elsewhere is compared with its marks taken apart and without joiners (`norm`).

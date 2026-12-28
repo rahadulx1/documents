@@ -77,6 +77,9 @@ pub struct Tab {
     pub chosen_from: Option<usize>,
     /// The bookmark last clicked, by its place in the whole tree.
     pub mark: Option<usize>,
+    /// How much wider the document was than the view when last drawn: `x` is half of it when the
+    /// middle of the pages is in the middle of the view.
+    over: f64,
     /// How tall the view was when last drawn.
     pub tall: f64,
 }
@@ -102,6 +105,8 @@ pub struct Main {
     pub post: async_channel::Sender<UiJob>,
     pub view: Bounds<Pixels>,
     pub find_field: Entity<Field>,
+    /// The search panel, with all its controls.
+    pub find_bar: FocusHandle,
     pub page_field: Entity<Field>,
     pub note_field: Entity<Field>,
     pub words_field: Entity<Field>,
@@ -173,6 +178,18 @@ pub fn open_window(cx: &mut App, files: Vec<PathBuf>, first: bool) -> Task<Resul
     })
 }
 
+/// Files asked for from outside: in tabs of the window last used, which comes to the front.
+pub fn open_asked(files: Vec<PathBuf>, cx: &mut App) {
+    let all = cx.active_window().into_iter().chain(cx.window_stack().unwrap_or_default()).chain(cx.windows());
+    match all.filter_map(|w| w.downcast::<Main>()).next() {
+        Some(w) => drop(w.update(cx, |m, w, cx| {
+            m.open_files(files, w, cx);
+            w.activate_window();
+        })),
+        None => open_window(cx, files, false).detach(),
+    }
+}
+
 impl Main {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Main {
         let (post, jobs) = async_channel::unbounded::<UiJob>();
@@ -208,7 +225,7 @@ impl Main {
         window.on_window_should_close(cx, move |w, cx| this.update(cx, |m, cx| m.may_quit(w, cx)).unwrap_or(true));
         let settings = Settings::load();
         let colors = Colors::of(settings.mode, window);
-        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), areas: crate::access::Areas::new(cx), quitting: false, grid: false, grid_width: px(900.), split: None, task: None, diff: None, waiting: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
+        Main { focus: cx.focus_handle(), tabs: vec![], at: 0, ids: 0, settings, colors, ribbon: 0, panel: Panel::Pages, tool: Tool::Select, draft: None, card: None, drag: None, dialog: None, toast: None, toasts: 0, tiles, thumbs: vec![], post, view: Bounds::default(), find_field, find_bar: cx.focus_handle(), page_field, note_field, words_field: crate::edit::words_field(cx), replace_field, replacing: false, typing: None, grab: None, filling: None, pad: None, signature: None, plan: None, last_click: [0.0; 2], spell_known: HashSet::new(), list: UniformListScrollHandle::new(), areas: crate::access::Areas::new(cx), quitting: false, grid: false, grid_width: px(900.), split: None, task: None, diff: None, waiting: None, rescue: crate::rescue::Rescue::new(), _subs: subs }
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -280,7 +297,7 @@ impl Main {
         let tab = Tab {
             id, name: name.into(), path, state: State::Opening, handle, snap: None, layout: Layout::new(vec![], seen.as_ref().map_or(Spread::One, |s| s.spread), 0),
             zoom: seen.as_ref().map_or(1.0, |s| s.zoom.clamp(MIN_ZOOM, MAX_ZOOM)), fit: seen.as_ref().map_or(Fit::Width, |s| s.fit), x: 0.0, y: 0.0,
-            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), form: Default::default(), marks: vec![], signed: None, picked: None, comments: None, gathering: false, busy: None, scales: HashMap::new(), chosen: Default::default(), chosen_from: None, mark: None, tall: 0.0,
+            start: Some((seen.map_or(0, |s| s.page), 0.0)), facts: HashMap::new(), reading: HashSet::new(), sel: None, back: vec![], ahead: vec![], outline: None, closed: HashSet::new(), files: None, find: Find::default(), content: Default::default(), form: Default::default(), marks: vec![], signed: None, picked: None, comments: None, gathering: false, busy: None, scales: HashMap::new(), chosen: Default::default(), chosen_from: None, mark: None, over: 0.0, tall: 0.0,
         };
         self.tabs.push(tab);
         self.at = self.tabs.len() - 1;
@@ -741,6 +758,7 @@ impl Main {
     fn fit_to(&mut self, fit: Fit, cx: &mut Context<Self>) {
         let Some(t) = self.tab_mut() else { return };
         t.start = Some((t.page(), 0.0));
+        t.x = t.over / 2.0;
         t.fit = fit;
         cx.notify();
     }
@@ -822,8 +840,8 @@ impl Main {
         match c {
             Cmd::NextArea | Cmd::PreviousArea => return self.next_area(c == Cmd::PreviousArea, window, cx),
             Cmd::NextField | Cmd::PreviousField if self.next_control(c == Cmd::PreviousField, window, cx) => return,
-            // From a control, back to the page.
-            Cmd::Escape if !self.focus.is_focused(window) && self.card.is_none() && !self.find_field.read(cx).focus.is_focused(window) && !self.replace_field.read(cx).focus.is_focused(window) => return window.focus(&self.focus, cx),
+            // From a control, back to the page. Those of the search panel close it, as its fields do.
+            Cmd::Escape if !self.focus.is_focused(window) && self.card.is_none() && !(t_find_open(self) && self.find_bar.contains_focused(window, cx)) => return window.focus(&self.focus, cx),
             Cmd::Open => return self.ask_files("Open", true, window, cx, |m, f, w, cx| m.open_files(f, w, cx)),
             Cmd::Quit => {
                 if self.may_quit(window, cx) {
@@ -1080,6 +1098,9 @@ impl Tab {
         if let Some((page, down)) = start {
             self.y = self.layout.row_top(self.layout.row_of(page), self.zoom) - GAP + down;
         }
+        // Pages are centred, so when the widest gets wider all of them move: go along.
+        let over = (self.wide(v.0) - v.0).max(0.0);
+        self.x += (over - std::mem::replace(&mut self.over, over)) / 2.0;
         self.clamp(v);
     }
     pub fn zoom_about(&mut self, zoom: f64, about: (f64, f64), v: (f64, f64)) {
@@ -1090,6 +1111,7 @@ impl Tab {
         self.zoom = zoom;
         self.y = self.layout.row_top(row, zoom) + down * zoom - about.1;
         self.x = self.wide(v.0) / 2.0 + side * zoom - about.0;
+        self.over = (self.wide(v.0) - v.0).max(0.0);
         self.clamp(v);
     }
 }

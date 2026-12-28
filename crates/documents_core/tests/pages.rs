@@ -317,6 +317,8 @@ fn absurd_numbers_do_no_harm() {
         ("letters outlined at a vast size", "BT 1 Tr /T 499999999999999999999 Tf 10 15 Td (fore word) Tj ET", font, "null "),
         ("a line of code with a vast gap", &gap, font, "null "),
         ("inline pictures that don't end", &images, font, "null "),
+        ("a font that starts at letter two billion", "BT /W 12 Tf 10 15 Td (fore word) Tj ET", "/Font<</W<</Type/Font/Subtype/Type1/BaseFont/Helvetica/FirstChar 2147483647/LastChar 2147483647/Widths[500 500]>>>>", "null "),
+        ("a TrueType font that starts at letter two billion", "BT /W 12 Tf 10 15 Td (fore word) Tj ET", "/Font<</W<</Type/Font/Subtype/TrueType/BaseFont/Arial/FirstChar 2147483647/LastChar 2147483647/Widths[500 500]>>>>", "null "),
         ("a fax picture of two billion rows", "q 324 0 0 7 50 315 cm /I Do Q", "/XObject<</I 5 0 R>>", fax),
     ] {
         let began = std::time::Instant::now();

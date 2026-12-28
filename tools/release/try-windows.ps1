@@ -12,6 +12,8 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Documents -Name Window -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int which);
 '@
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -48,10 +50,14 @@ function Step([string] $name, [string] $keys, [int] $wait = 1500) {
     Start-Sleep -Milliseconds $wait
     $app.Refresh()
     if ($app.HasExited) { throw "Documents closed at '$name' with code $($app.ExitCode)" }
-    $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $picture = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+    # Asked in the screen's own dots: at a scale of 125% the usual answer is a smaller screen, and
+    # the right and the bottom were missing from the pictures.
+    $before = [Documents.Window]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
+    $size = [Drawing.Size]::new([Documents.Window]::GetSystemMetrics(0), [Documents.Window]::GetSystemMetrics(1))
+    $picture = [Drawing.Bitmap]::new($size.Width, $size.Height)
     $graphics = [Drawing.Graphics]::FromImage($picture)
-    $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+    $graphics.CopyFromScreen([Drawing.Point]::Empty, [Drawing.Point]::Empty, $size)
+    if ($before -ne [IntPtr]::Zero) { [Documents.Window]::SetThreadDpiAwarenessContext($before) | Out-Null }
     $picture.Save((Join-Path $Out "$name.png"))
     $graphics.Dispose()
     $picture.Dispose()
@@ -73,6 +79,24 @@ try {
     Step '10-closed' '{ESC}'
     Step '11-print' '^p'
     Step '12-print-closed' '{ESC}'
+
+    # A second document, opened as Explorer does, goes to the window that is there.
+    $second = Join-Path $config 'second.pdf'
+    Copy-Item $Sample $second
+    $launch = Start-Process $Exe -ArgumentList "`"$second`"" -PassThru
+    if (-not $launch.WaitForExit(15000)) { $launch.Kill(); throw 'A second launch stayed open beside the first' }
+    Step '13-second-document' '' 3000
+    if ($app.MainWindowTitle -notlike '*second*') { throw "The second document isn't shown: '$($app.MainWindowTitle)'" }
+
+    # What it uses while nothing happens, and that it still wakes at a key after that.
+    Start-Sleep 5
+    $app.Refresh(); $cpu = $app.TotalProcessorTime.TotalMilliseconds; $clock = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep 20
+    $app.Refresh(); $used = $app.TotalProcessorTime.TotalMilliseconds - $cpu
+    $share = $used / $clock.ElapsedMilliseconds * 100
+    Write-Host ("Idle: {0:N2}% of one core, {1:N2}% of the processor" -f $share, ($share / [Environment]::ProcessorCount))
+    Step '14-after-idle' '^f'
+    Step '15-found-after-idle' 'the' 1000
 }
 finally {
     if (-not $app.HasExited) { $app.Kill() }

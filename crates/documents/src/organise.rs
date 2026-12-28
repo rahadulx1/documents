@@ -63,7 +63,7 @@ impl Main {
         }
     }
 
-    fn op(&mut self, changed: Changed, op: Op, cx: &mut Context<Self>) {
+    pub fn op(&mut self, changed: Changed, op: Op, cx: &mut Context<Self>) {
         self.edit(changed, move |s| s.apply(op).map(drop), cx);
     }
 

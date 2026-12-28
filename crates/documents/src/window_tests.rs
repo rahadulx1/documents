@@ -899,6 +899,81 @@ fn new_documents_are_made(cx: &mut TestAppContext) {
 
 // ---- How long the window is held ----
 
+/// Pages are centred in a strip as wide as the widest: where one lies on its side, the others start
+/// in the middle of the view all the same, when the document opens and when the page is turned.
+#[gpui::test]
+fn a_page_on_its_side_leaves_the_others_in_view(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["one", "two", "three"]);
+    let centred = |w: &mut Win, when: &str| {
+        w.cx.refresh().unwrap();
+        w.cx.run_until_parked();
+        w.main.read_with(w.cx, |m, _| {
+            let (t, v) = (m.tab().unwrap(), m.view_size());
+            assert_eq!(t.page(), 0, "{when}");
+            assert!(t.wide(v.0) > v.0 + 50.0, "{when}: the third page is wider than the view");
+            let r = t.layout.place(0, t.zoom, t.wide(v.0));
+            let (left, right) = (r.x - t.x, v.0 - (r.x + r.w - t.x));
+            assert!((left - right).abs() < 3.0 && left > 0.0, "{when}: {left} on the left, {right} on the right");
+        });
+    };
+    let mut w = open(cx, dir.path(), vec![path.clone()]);
+    w.main.update_in(w.cx, |m, _, cx| m.op(documents_core::Changed::Pages(vec![2]), Op::Rotate { pages: vec![2], degrees: 90, absolute: false }, cx));
+    w.idle();
+    centred(&mut w, "turned");
+    w.run(Cmd::Save);
+    w.main.update_in(w.cx, |m, w, cx| { m.remove_tab(0, w, cx); m.open_files(vec![path], w, cx) });
+    w.until("it opens again", |m| m.tabs.len() == 1 && matches!(m.tabs[0].state, State::Ready));
+    centred(&mut w, "opened again");
+    // Moved aside by hand, it stays there when something else changes.
+    let x = w.main.update_in(w.cx, |m, _, cx| { let t = m.tab_mut().unwrap(); t.x += 40.0; cx.notify(); t.x });
+    w.cx.refresh().unwrap();
+    w.cx.run_until_parked();
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().x), x);
+    w.run(Cmd::FitWidth);
+    centred(&mut w, "Fit width");
+}
+
+/// A document opened from the desktop goes into a tab of the window that is there, and one that is
+/// open already is shown; also when the first window has been closed since.
+#[gpui::test]
+fn files_asked_for_open_in_the_window_that_is_there(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (file(dir.path(), "a.pdf", &["one"]), file(dir.path(), "b.pdf", &["two"]));
+    let mut w = open(cx, dir.path(), vec![a.clone()]);
+    w.cx.cx.update(|cx| crate::app::open_asked(vec![b.clone()], cx));
+    w.until("the second opens", |m| m.tabs.len() == 2 && matches!(m.tabs[1].state, State::Ready));
+    assert_eq!(w.main.read_with(w.cx, |m, _| m.at), 1);
+    w.cx.cx.update(|cx| crate::app::open_asked(vec![a], cx));
+    w.idle();
+    assert_eq!(w.main.read_with(w.cx, |m, _| (m.tabs.len(), m.at)), (2, 0));
+    // Started again without a file: only the window comes forward.
+    w.cx.cx.update(|cx| crate::app::open_asked(vec![], cx));
+    w.idle();
+    assert_eq!(w.main.read_with(w.cx, |m, _| (m.tabs.len(), m.at)), (2, 0));
+    assert_eq!(w.cx.update(|_, cx| cx.windows().len()), 1);
+}
+
+/// Esc closes the search panel from any of its controls, not only from its fields.
+#[gpui::test]
+fn escape_closes_the_search_from_its_buttons(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.pdf", &["one word", "two word"]);
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.run(Cmd::Replace);
+    w.cx.simulate_input("word");
+    w.until("both are found", |m| m.tab().unwrap().find.count == 2 && !m.tab().unwrap().find.running);
+    w.main.update(w.cx, |m, cx| m.replace_field.update(cx, |f, cx| f.set("thing", cx)));
+    // Back from the first field, round the window, is not the way: on from it, the last button.
+    for _ in 0..8 { w.cx.simulate_keystrokes("tab"); w.cx.run_until_parked(); }
+    assert!(w.cx.update(|win, cx| w.main.read(cx).find_bar.contains_focused(win, cx)), "Tab is still in the panel");
+    w.tap("enter");
+    w.until("both are replaced", |m| (0..2).all(|p| m.doc().unwrap().text_page(p).is_ok_and(|t| t.text_range(0..t.chars.len()).contains("thing"))));
+    w.tap("escape");
+    assert!(w.main.read_with(w.cx, |m, _| !m.tab().unwrap().find.open), "one Esc closes it");
+    assert!(w.at_page());
+}
+
 /// Everything without a mouse: the parts of the window by F6, their controls by Tab, pressed with
 /// Enter, lists by the arrow keys, dialogs that keep Tab inside, and Escape back to the page.
 #[gpui::test]

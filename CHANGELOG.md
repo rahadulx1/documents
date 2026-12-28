@@ -1,5 +1,16 @@
 # Changes
 
+## [0.6.2] - 2026-12-28
+
+From trying Documents on a Windows PC:
+
+- On Windows, a document opened from Explorer becomes a tab in the window that is already open, as on a Mac. Each got a window and a process of its own before.
+- With one page on its side among upright ones, the upright pages started partly off the screen, with an empty strip beside them.
+- Esc closes the search panel from its buttons too, not only from its fields. After *Replace all* it took a second Esc.
+- On Windows, Documents no longer wakes at every refresh of the screen while nothing happens.
+
+Also fixed: a document opened from the desktop was lost when the first window had been closed and another was still open, and a damaged font that starts at letter two billion took gigabytes of memory.
+
 ## [0.6.1] - 2026-12-28
 
 Found by eight more hours of opening damaged documents:

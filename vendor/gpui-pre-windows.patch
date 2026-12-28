@@ -1,0 +1,173 @@
+diff -ruN a/src/events.rs b/src/events.rs
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -87,6 +87,21 @@
+         wparam: WPARAM,
+         lparam: LPARAM,
+     ) -> LRESULT {
++        // Documents: input, and what else can change the picture without marking the window as
++        // changed, is a reason for frames.
++        match msg {
++            WM_MOUSEFIRST..=WM_MOUSELAST
++            | WM_KEYFIRST..=WM_KEYLAST
++            | WM_IME_COMPOSITION
++            | WM_ACTIVATE
++            | WM_SIZE
++            | WM_SHOWWINDOW
++            | WM_DPICHANGED
++            | WM_DISPLAYCHANGE
++            | WM_GPUI_PRESENTABILITY_CHANGED => FRAME_DEMAND.wake(FRAMES_AFTER_DEMAND),
++            DM_POINTERHITTEST => FRAME_DEMAND.wake(FRAMES_AFTER_TOUCH),
++            _ => {}
++        }
+         let handled = match msg {
+             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
+             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
+@@ -1383,6 +1398,8 @@
+             // re-invalidates every window on each vsync (see
+             // `begin_vsync_thread`), so the deferred frame still gets drawn,
+             // at most one vsync late.
++            // Documents: it does so while frames are wanted.
++            FRAME_DEMAND.wake(FRAMES_AFTER_DEMAND);
+             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+             return Some(0);
+         };
+@@ -1392,6 +1409,8 @@
+ 
+         let events = self.state.direct_manipulation.drain_events();
+         if !events.is_empty() {
++            // Documents: a gesture goes on, also after the fingers have left (inertia).
++            FRAME_DEMAND.wake(FRAMES_AFTER_DEMAND);
+             if let Some(mut func) = self.state.callbacks.input.take() {
+                 for event in events {
+                     func(event);
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -474,6 +474,8 @@
+             .spawn(move || {
+                 let vsync_provider = VSyncProvider::new();
+                 loop {
++                    // Documents: see `FrameDemand`.
++                    FRAME_DEMAND.wait();
+                     let signal_source = vsync_provider.wait_for_vsync();
+                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+                     if stop.load(Ordering::Acquire) {
+diff -ruN a/src/vsync.rs b/src/vsync.rs
+--- a/src/vsync.rs
++++ b/src/vsync.rs
+@@ -1,5 +1,5 @@
+ use std::{
+-    sync::LazyLock,
++    sync::{Condvar, LazyLock, Mutex, PoisonError},
+     time::{Duration, Instant},
+ };
+ 
+@@ -23,6 +23,56 @@
+ const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
+ const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
+ 
++/// Documents: whether any window may want a frame. The vsync thread used to invalidate every window
++/// at every refresh of the screen, which cost over 1% of a core while nothing happened. Now it does
++/// for a second after the last reason to draw, and a few times a second otherwise: should a reason
++/// ever go unreported, the window is at most `IDLE_INTERVAL` late and never stuck.
++pub(crate) struct FrameDemand {
++    until: Mutex<Option<Instant>>,
++    wanted: Condvar,
++}
++
++pub(crate) static FRAME_DEMAND: FrameDemand = FrameDemand::new();
++
++/// How often windows are asked for a frame while nothing wants one.
++const IDLE_INTERVAL: Duration = Duration::from_millis(250);
++/// How long frames go on after the last reason: input keeps presenting for a second.
++pub(crate) const FRAMES_AFTER_DEMAND: Duration = Duration::from_millis(1200);
++/// A finger resting on the touchpad sends nothing until it moves.
++pub(crate) const FRAMES_AFTER_TOUCH: Duration = Duration::from_secs(10);
++
++impl FrameDemand {
++    const fn new() -> Self {
++        Self {
++            until: Mutex::new(None),
++            wanted: Condvar::new(),
++        }
++    }
++
++    /// Ask for frames for this long from now.
++    pub(crate) fn wake(&self, lasting: Duration) {
++        let now = Instant::now();
++        let mut until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
++        let idle = until.is_none_or(|until| until <= now);
++        *until = (*until).max(Some(now + lasting));
++        drop(until);
++        if idle {
++            self.wanted.notify_all();
++        }
++    }
++
++    /// Returns at once while frames are wanted, else when they are or after `IDLE_INTERVAL`.
++    pub(crate) fn wait(&self) {
++        let until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
++        let _until = self
++            .wanted
++            .wait_timeout_while(until, IDLE_INTERVAL, |until| {
++                until.is_none_or(|until| until <= Instant::now())
++            })
++            .unwrap_or_else(PoisonError::into_inner);
++    }
++}
++
+ pub(crate) struct VSyncProvider {
+     interval: Duration,
+     f: Box<dyn Fn() -> bool>,
+@@ -87,6 +137,31 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn frames_are_waited_for_only_while_none_are_wanted() {
++        let demand = std::sync::Arc::new(FrameDemand::new());
++        let timed = |demand: &FrameDemand| {
++            let start = Instant::now();
++            demand.wait();
++            start.elapsed()
++        };
++        assert!(timed(&demand) >= IDLE_INTERVAL - Duration::from_millis(20));
++        demand.wake(Duration::from_secs(60));
++        assert!(timed(&demand) < IDLE_INTERVAL / 2);
++        // A shorter wish doesn't cut a longer one short.
++        demand.wake(Duration::ZERO);
++        assert!(timed(&demand) < IDLE_INTERVAL / 2);
++        // One made while the thread waits ends the wait.
++        let demand = std::sync::Arc::new(FrameDemand::new());
++        let other = demand.clone();
++        let waker = std::thread::spawn(move || {
++            std::thread::sleep(Duration::from_millis(30));
++            other.wake(Duration::from_secs(60));
++        });
++        assert!(timed(&demand) < IDLE_INTERVAL - Duration::from_millis(50));
++        waker.join().unwrap();
++    }
+ 
+     #[test]
+     fn successful_compositor_wait_reports_native_callback() {
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -989,6 +989,15 @@
+         self.state.is_fullscreen()
+     }
+ 
++    // Documents: the two ways a window says that it wants a frame.
++    fn schedule_frame(&self) {
++        FRAME_DEMAND.wake(FRAMES_AFTER_DEMAND);
++    }
++
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        Some(Rc::new(|| FRAME_DEMAND.wake(FRAMES_AFTER_DEMAND)))
++    }
++
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+         self.state.callbacks.request_frame.set(Some(callback));
+     }
