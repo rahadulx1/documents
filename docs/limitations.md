@@ -55,6 +55,7 @@ Everything known that is missing or works differently than you might expect.
 
 ## Installing
 
+- On Windows, a document opened from Explorer gets a window of its own, also when Documents is already open. On a Mac it becomes a tab in the open window.
 - The apps aren't signed with a paid certificate, so Windows and macOS warn the first time. The README says how to go on.
 
 ## Without a mouse, and with a screen reader
