@@ -37,6 +37,9 @@ pub(crate) fn decode(
     // Patched: an image that would decode to more than the limit is refused, and one of unknown
     // height grows to the limit and no further (16 bytes declared 57825 x 57825: 3.3 GB).
     let max = crate::max_decoded_len();
+    // AxPDF: a row takes a bit or more. A picture said to be far higher than its data can fill is
+    // damaged, nearly all of it blank, and is made small (67 bytes and two billion rows: 3 GB).
+    let max = if rows as usize > data.len().saturating_mul(32).max(1 << 16) { max.min(16 << 20) } else { max };
     // Without `/Rows` hayro-ccitt decodes until the data ends, each 1 bit of Group 4 another row:
     // it's asked for as many rows as fit in the limit, so it stops there too.
     let row_len = if image_params.is_indexed {

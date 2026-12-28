@@ -43,6 +43,9 @@ use, the OCR model list, and the sample files their tests read.
 - `crates/core/src/hayro/text.rs`: letters of the scripts of India stored as they're drawn are read as they're spelled (`as_spelled`, `joiner_last`); a glyph for joined letters with one stand-in letter has the text its content gives it (`stand_ins`).
 - `crates/ops/src/edit/scripts.rs`: each glyph of shaped text has its own letters, and clusters they don't spell are marked with their text (`own_text`, `spelled`); a string before a raised mark is closed.
 - `crates/core/src/hayro/render/path.rs`: a dashed line with too many dashes even in view is drawn whole (`visible_dashes`).
+- `crates/core/src/hayro/render/canvas.rs`, `render/mod.rs`: paths over a billion pixels across are cut into lines (`cut_down`). `render/paint.rs`: every kind of mesh stops when cancelled.
+- `vendor/hayro-syntax/src/content/mod.rs`: looking ahead from an inline image goes two deep (`AHEAD`). `vendor/hayro-syntax/src/filter/ccitt.rs`: a fax picture far higher than its data can fill is made small (not in `hayro-syntax.patch`).
+- `crates/export/src/doc.rs`: a line of code is indented 200 spaces at most.
 - `crates/core/src/search.rs`: vowel signs of the scripts of South and Southeast Asia count as letters (`spells`).
 - `crates/ops/src/edit/redact.rs`: text elsewhere is compared with its marks taken apart and without joiners (`norm`).
 - `crates/ops/src/edit/text.rs`: a run says where its baseline is.

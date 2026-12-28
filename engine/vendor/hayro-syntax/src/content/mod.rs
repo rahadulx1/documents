@@ -330,7 +330,30 @@ fn read_inline_image<'a>(r: &mut Reader<'a>, stack: &mut Stack<'a>) -> Option<()
     Some(())
 }
 
+// AxPDF: how many looks ahead are under way. Each may meet inline images of its own and look ahead
+// from them: 15 KB with many `BI` in it took minutes.
+#[cfg(feature = "std")]
+std::thread_local! {
+    static AHEAD: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
 fn starts_with_content(data: &[u8]) -> bool {
+    #[cfg(feature = "std")]
+    {
+        let deep = AHEAD.get();
+        if deep >= 2 {
+            return true;
+        }
+        AHEAD.set(deep + 1);
+        let found = looks_like_content(data);
+        AHEAD.set(deep);
+        found
+    }
+    #[cfg(not(feature = "std"))]
+    looks_like_content(data)
+}
+
+fn looks_like_content(data: &[u8]) -> bool {
     let mut iter = TypedIter::new(data);
     let mut counter = 0;
 

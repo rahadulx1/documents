@@ -1858,7 +1858,7 @@ fn classify(ls: Vec<Line>, page: usize, body: f32, vocab: &HashSet<String>, labe
         let x0 = ls.iter().map(|l| l.bbox.x0).fold(f32::MAX, f32::min);
         let adv = median(ls.iter().filter(|l| l.advance > 0.0).map(|l| l.advance).collect());
         let adv = if adv > 0.0 { adv } else { 0.6 * body };
-        let lines = ls.iter().map(|l| format!("{}{}", " ".repeat(((l.bbox.x0 - x0) / adv).round().max(0.0) as usize), l.text)).collect();
+        let lines = ls.iter().map(|l| format!("{}{}", " ".repeat(((l.bbox.x0 - x0) / adv).round().clamp(0.0, 200.0) as usize), l.text)).collect(); // AxPDF: no further, wherever a damaged line stands
         out.push(Pre::Block(Block::Code(lines), Src::of(page, &ls)));
         return;
     }

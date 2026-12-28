@@ -942,7 +942,9 @@ impl<'c> Reuse<'c> {
     fn outline(&mut self, path: &BezPath) -> Option<std::sync::Arc<BezPath>> {
         use std::hash::Hasher;
         let stroke = self.inner.stroke();
-        if !stroke.dash_pattern.is_empty() {
+        // AxPDF: a line of a damaged width is made where it's drawn (`canvas::stroke_path`).
+        let c = self.inner.transform().as_coeffs();
+        if !stroke.dash_pattern.is_empty() || !(c[..4].iter().fold(0.0f64, |m, c| m.max(c.abs())) * stroke.width < 1e8) {
             return None;
         }
         let (tolerance, force_union) = vello_common::flatten::stroke_expansion_params(

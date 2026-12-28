@@ -3,9 +3,55 @@
 //! would use: vello_gpu's scene has the same drawing API.)
 
 use vello_cpu::filter_effects::Filter;
-use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Stroke};
+use vello_cpu::kurbo::{Affine, BezPath, PathEl, Point, Rect, Stroke};
 use vello_cpu::peniko::{BlendMode, Fill};
 use vello_cpu::{Mask, PaintType, Pixmap, RenderContext, RenderSettings, Resources, Tint};
+
+/// AxPDF: past this many pixels across, a path is cut into lines here. The rasteriser cuts a curve
+/// as finely wherever it is, and a letter set at a damaged size took all memory.
+const VAST: f64 = 1e9;
+
+/// `p` cut into lines, for a transform and an extent around it (a stroke's) that make it vast.
+fn cut_down(p: &BezPath, transform: &Affine, around: f64) -> Option<BezPath> {
+    let c = transform.as_coeffs();
+    let scale = c[..4].iter().fold(0.0f64, |m, c| m.max(c.abs()));
+    let far = |q: &Point| q.x.abs().max(q.y.abs());
+    let size = around + p.elements().iter().map(|e| match e {
+        PathEl::MoveTo(a) | PathEl::LineTo(a) => far(a),
+        PathEl::QuadTo(a, b) => far(a).max(far(b)),
+        PathEl::CurveTo(a, b, c) => far(a).max(far(b)).max(far(c)),
+        PathEl::ClosePath => 0.0,
+    }).fold(0.0, f64::max);
+    if size * scale < VAST {
+        return None;
+    }
+    let mut out = BezPath::new();
+    if (size * scale).is_finite() {
+        vello_cpu::kurbo::flatten(p, size * 1e-8, |e| out.push(e));
+    }
+    Some(out)
+}
+
+fn fill_path(ctx: &mut RenderContext, p: &BezPath) {
+    match cut_down(p, RenderContext::transform(ctx), 0.0) {
+        Some(p) => ctx.fill_path(&p),
+        None => ctx.fill_path(p),
+    }
+}
+
+fn stroke_path(ctx: &mut RenderContext, p: &BezPath) {
+    let mut stroke = RenderContext::stroke(ctx).clone();
+    let reach = stroke.width.abs();
+    let Some(line) = cut_down(p, RenderContext::transform(ctx), reach) else { return ctx.stroke_path(p) };
+    // Its dashes are far apart, or were made where they show.
+    stroke.dash_pattern = Default::default();
+    let size = line.elements().iter().filter_map(|e| e.end_point()).fold(reach, |m, q| m.max(q.x.abs()).max(q.y.abs()));
+    let outline = vello_cpu::kurbo::stroke(line.iter(), &stroke, &Default::default(), size * 1e-8);
+    let rule = *RenderContext::fill_rule(ctx);
+    RenderContext::set_fill_rule(ctx, Fill::NonZero);
+    fill_path(ctx, &outline);
+    RenderContext::set_fill_rule(ctx, rule);
+}
 
 pub(crate) trait Canvas {
     fn width(&self) -> u16;
@@ -109,8 +155,8 @@ impl Canvas for RenderContext {
     fn blend_mode(&self) -> BlendMode { RenderContext::blend_mode(self) }
     fn set_tint(&mut self, t: Option<Tint>) { RenderContext::set_tint(self, t) }
     fn set_aliasing_threshold(&mut self, a: Option<u8>) { RenderContext::set_aliasing_threshold(self, a) }
-    fn fill_path(&mut self, p: &BezPath) { RenderContext::fill_path(self, p) }
-    fn stroke_path(&mut self, p: &BezPath) { RenderContext::stroke_path(self, p) }
+    fn fill_path(&mut self, p: &BezPath) { fill_path(self, p) }
+    fn stroke_path(&mut self, p: &BezPath) { stroke_path(self, p) }
     fn fill_rect(&mut self, r: &Rect) { RenderContext::fill_rect(self, r) }
     fn push_clip_path(&mut self, p: &BezPath) { RenderContext::push_clip_path(self, p) }
     fn push_clip_rect(&mut self, r: &Rect) { push_pixel_clip(self, r) }
@@ -193,8 +239,8 @@ impl Canvas for Tracked<'_> {
     fn blend_mode(&self) -> BlendMode { self.ctx.blend_mode() }
     fn set_tint(&mut self, t: Option<Tint>) { self.ctx.set_tint(t) }
     fn set_aliasing_threshold(&mut self, a: Option<u8>) { self.ctx.set_aliasing_threshold(a) }
-    fn fill_path(&mut self, p: &BezPath) { self.ctx.fill_path(p) }
-    fn stroke_path(&mut self, p: &BezPath) { self.ctx.stroke_path(p) }
+    fn fill_path(&mut self, p: &BezPath) { fill_path(self.ctx, p) }
+    fn stroke_path(&mut self, p: &BezPath) { stroke_path(self.ctx, p) }
     fn fill_rect(&mut self, r: &Rect) { self.ctx.fill_rect(r) }
     fn push_clip_path(&mut self, p: &BezPath) { self.open.push(false); self.ctx.push_clip_path(p) }
     fn push_clip_rect(&mut self, r: &Rect) { self.open.push(false); push_pixel_clip(self.ctx, r) }

@@ -435,9 +435,12 @@ fn draw_mesh(
     };
     // A patch (its unit square mapped to pattern space, and its colors at a unit point): cut
     // into a grid fine enough for its size on screen, then two triangles per cell.
+    // AxPDF: looked at for each triangle; only lattices were, and a damaged mesh went on long after
+    // its page was left.
+    let stopped = || cancel.is_some_and(crate::CancelToken::is_cancelled);
     let mut patch = |control: &[Point], map: &dyn Fn(Point) -> Point, colors: &dyn Fn(Point) -> ColorComponents| {
         let r = control.iter().map(|p| m * *p).fold(Rect::new(f64::MAX, f64::MAX, f64::MIN, f64::MIN), |r, p| r.union_pt(p));
-        if !visible(r) {
+        if stopped() || !visible(r) {
             return;
         }
         let steps = ((r.width().max(r.height()) / PATCH_STEP_PX).ceil() as usize).clamp(1, PATCH_GRID_MAX - 1);
@@ -449,6 +452,9 @@ fn draw_mesh(
         let grid: Vec<(Point, ColorComponents)> = (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).map(|(i, j)| at(i, j)).collect();
         for i in 0..steps {
             for j in 0..steps {
+                if stopped() {
+                    return;
+                }
                 let (p00, p10, p01, p11) = (&grid[i * n + j], &grid[(i + 1) * n + j], &grid[i * n + j + 1], &grid[(i + 1) * n + j + 1]);
                 fill((p00.0, &p00.1), (p10.0, &p10.1), (p01.0, &p01.1));
                 fill((p10.0, &p10.1), (p11.0, &p11.1), (p01.0, &p01.1));
@@ -460,7 +466,7 @@ fn draw_mesh(
             for t in triangles {
                 let (a, b, c) = (m * t.p0.point, m * t.p1.point, m * t.p2.point);
                 let r = Rect::from_points(a, b).union_pt(c);
-                if visible(r) {
+                if !stopped() && visible(r) {
                     fill((a, &t.p0.colors), (b, &t.p1.colors), (c, &t.p2.colors));
                 }
             }

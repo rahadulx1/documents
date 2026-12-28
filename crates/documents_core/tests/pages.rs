@@ -294,3 +294,40 @@ fn a_dashed_line_with_a_damaged_width_shows_soon() {
     println!("{} in {:?}", page.is_ok(), began.elapsed());
     assert!(began.elapsed().as_secs() < 20);
 }
+
+/// One page with this content and these resources, and an object 5.
+fn damaged_file(show: &str, resources: &str, five: &str) -> Vec<u8> {
+    let pdf = format!("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<<{resources}>>/Contents 4 0 R>>endobj\n4 0 obj<</Length {}>>stream\n{show}\nendstream endobj\n5 0 obj{five}endobj\ntrailer<</Root 1 0 R/Size 6>>\n", show.len());
+    pdf.into_bytes()
+}
+
+/// What eight hours of damaged files found: each of these crashed, went on for minutes or took
+/// gigabytes. On GitHub's Windows machines, unoptimised, they are far slower than here.
+#[test]
+fn absurd_numbers_do_no_harm() {
+    let font = "/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Courier>>/T<</Type/Font/Subtype/Type1/BaseFont/Times-Italic>>>>";
+    let images = "BI /W 1 /H 1 /BPC 8 /CS /G ID a EI 1 EI ".repeat(60);
+    // Each letter drawn three times, a hair apart, and one of the gaps damaged.
+    let thrice = |text: &str, gap: &str| text.char_indices().map(|(i, c)| format!("({c}) 580 ({c}) {} ({c}) 40 ", if i == 10 { gap } else { "580" })).collect::<String>();
+    let gap = format!("BT /F 16 Tf 50 544 Td [{}] TJ ET\nBT /F 16 Tf 50 508 Td [{}] TJ ET", thrice("Each glyph drawn three times", "99999999999999999999"), thrice("Each glyph by its own", "580"));
+    let fax = "<</Type/XObject/Subtype/Image/Width 81/Height 2147483647/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns 81>>/Length 8>>stream\n\0\u{1}\0\u{1}\0\u{1}\0\u{1}\nendstream ";
+    for (what, show, resources, five) in [
+        ("letters of a vast size", "BT /T 499999999999999999999 Tf 10 15 Td (fore word) Tj ET", font, "null "),
+        ("a line of a vast width", "0.12 0 0 0.12 0 0 cm 1 J 99999999999999999999 w 1280 4014 m 2624 4014 l S", font, "null "),
+        ("letters outlined at a vast size", "BT 1 Tr /T 499999999999999999999 Tf 10 15 Td (fore word) Tj ET", font, "null "),
+        ("a line of code with a vast gap", &gap, font, "null "),
+        ("inline pictures that don't end", &images, font, "null "),
+        ("a fax picture of two billion rows", "q 324 0 0 7 50 315 cm /I Do Q", "/XObject<</I 5 0 R>>", fax),
+    ] {
+        let began = std::time::Instant::now();
+        if let Ok(dir) = std::env::var("DOCUMENTS_KEEP") {
+            std::fs::write(std::path::Path::new(&dir).join(format!("{what}.pdf")), damaged_file(show, resources, five)).unwrap();
+        }
+        let mut s = Session::from_bytes(damaged_file(show, resources, five)).unwrap();
+        let page = s.document().render_complete(&documents_core::core::RenderRequest::page(0, 1.0), &Default::default());
+        let _ = s.document().text_page(0);
+        let _ = s.parts(0, &[]);
+        println!("{what}: {} in {:?}", page.is_ok(), began.elapsed());
+        assert!(began.elapsed().as_secs() < 60, "{what}: {:?}", began.elapsed());
+    }
+}

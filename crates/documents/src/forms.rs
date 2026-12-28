@@ -67,9 +67,9 @@ fn size_of(f: &FormField, h: f64) -> f64 {
 }
 
 impl Main {
-    /// Read the form once pages with fields are on screen, and again after each change.
+    /// Read the form once pages with fields are on screen or one is to be drawn, and again after each change.
     pub fn read_form(&mut self, pages: std::ops::Range<usize>) {
-        let (post, wanted) = (self.post.clone(), self.tool == Tool::Form);
+        let (post, wanted) = (self.post.clone(), matches!(self.tool, Tool::Form | Tool::NewField(_)));
         let Some(t) = self.tab_mut().filter(|t| t.busy.is_none()) else { return };
         let Some(revision) = t.snap.as_ref().map(|s| s.revision) else { return };
         if t.form.asked == Some(revision) || !(wanted || pages.into_iter().any(|p| t.facts.get(&p).is_some_and(|f| f.fields))) {
@@ -411,7 +411,11 @@ impl Main {
                 return Said::Wrong("A field needs a name, without a full stop in it.".into());
             }
             let name = format!("{group}{own}");
-            if name != was_name && names.contains(&name) || new.is_some() && names.contains(&name) {
+            // As they are now: the form may have been read since this was asked.
+            let Some(fields) = m.fields() else {
+                return Said::Wrong("The document's other fields are still being read. Try again in a moment.".into());
+            };
+            if (new.is_some() || name != was_name) && fields.iter().any(|f| f.name == name) {
                 return Said::Wrong(format!("There is already a field called {name}."));
             }
             let label = v[1].text().trim().to_string();

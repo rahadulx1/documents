@@ -1,5 +1,15 @@
 # Changes
 
+## [0.6.1] - 2026-12-28
+
+Found by eight more hours of opening damaged documents:
+
+- Choosing text to edit closed Documents in a document with a damaged gap between letters.
+- Letters or lines of a damaged size, and fax pictures of a damaged height, took gigabytes of memory.
+- Damaged pictures inside a page's text kept Documents busy for minutes, and damaged colour meshes went on being drawn after their page was left.
+
+Also fixed: a new form field could be given the name of a field on another page.
+
 ## [0.6.0] - 2026-12-28
 
 Bangla, as English:

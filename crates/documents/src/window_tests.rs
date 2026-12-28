@@ -632,6 +632,7 @@ fn fields_are_drawn_named_moved_and_deleted(cx: &mut TestAppContext) {
     w.run(Cmd::Use(Tool::NewField(crate::forms::NewField::Combo)));
     let (a, b) = (w.at(0, 100.0, 400.0), w.at(0, 260.0, 420.0));
     w.drag(a, b);
+    w.until("the form is read", |m| m.tab().unwrap().form.fields.is_some());
     w.answer(0, "name");
     w.cx.dispatch_action(crate::dialog::Press(0));
     assert!(w.main.read_with(w.cx, |m, _| m.dialog.as_ref().unwrap().wrong.is_some()), "that name is taken");
@@ -649,6 +650,28 @@ fn fields_are_drawn_named_moved_and_deleted(cx: &mut TestAppContext) {
     w.until("there is one", move |m| named(m, "colour 2").is_none() && named(m, "colour").is_some());
     w.run(Cmd::FlattenForm);
     w.until("none are left", |m| m.tab().unwrap().form.fields.as_ref().is_some_and(|f| f.is_empty()));
+}
+
+#[gpui::test]
+fn a_new_field_cannot_have_the_name_of_one_pages_away(cx: &mut TestAppContext) {
+    use documents_core::ops::edit::form_author::{FieldKindSpec, FieldSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "far.pdf", &["One", "Two", "Three", "Four", "Five", "Six"]);
+    let mut s = Session::open(&path, None).ok().unwrap();
+    let kind = FieldKindSpec::Text { multiline: false, password: false, comb: false, max_len: None, default: None };
+    s.apply(Op::AddFields { specs: vec![FieldSpec { name: "far".into(), label: None, page: 5, rect: [100.0, 150.0, 300.0, 170.0], kind, read_only: false, required: false, hidden: false, no_export: false, look: Default::default() }] }).unwrap();
+    s.save(None, SaveKind::Normal).unwrap();
+    let mut w = open(cx, dir.path(), vec![path]);
+    w.facts(0);
+    w.run(Cmd::FitPage);
+    assert!(w.main.read_with(w.cx, |m, _| m.tab().unwrap().form.fields.is_none()), "nothing asked for the fields yet");
+    w.run(Cmd::Use(Tool::NewField(crate::forms::NewField::Text)));
+    w.until("the form is read", |m| m.tab().unwrap().form.fields.is_some());
+    let (a, b) = (w.at(0, 100.0, 400.0), w.at(0, 260.0, 420.0));
+    w.drag(a, b);
+    w.answer(0, "far");
+    w.cx.dispatch_action(crate::dialog::Press(0));
+    assert!(w.main.read_with(w.cx, |m, _| m.dialog.as_ref().unwrap().wrong.is_some()), "that name is taken");
 }
 
 #[gpui::test]
